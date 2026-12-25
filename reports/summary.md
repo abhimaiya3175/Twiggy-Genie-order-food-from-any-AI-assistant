@@ -2,9 +2,9 @@
 
 ```json
 {
-  "date": "2026-12-25T07:19:14.668Z",
+  "date": "2026-12-25T08:29:19.610Z",
   "host": "127.0.0.1:3000",
-  "commit": "59ccf9130b43a99a91030fbc44e557a555c77604",
+  "commit": "e800e91ca577694d6fa9ca5b53e5850cfa5c880f",
   "dirty": false,
   "dataset": "c989c3a261e03167da4b366a048419e38974d854996bcc90856a5efebc274d4f",
   "models": [
@@ -18,10 +18,10 @@
   "completed": 17,
   "violations": 0,
   "avgCalls": 3.125,
-  "meanMs": 291.375,
-  "p50": 227,
-  "p95": 760,
-  "meanFirstEventMs": 25.575,
+  "meanMs": 131.05,
+  "p50": 108,
+  "p95": 237,
+  "meanFirstEventMs": 9.35,
   "missing": 0,
   "priceDate": null,
   "providerRequests": 0,
