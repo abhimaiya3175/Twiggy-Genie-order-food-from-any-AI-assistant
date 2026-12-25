@@ -1,0 +1,42 @@
+{
+  "model": "twiggy-subword-v1",
+  "dimensions": 256,
+  "version": 1,
+  "providerCalls": 0,
+  "embeddingApiCostUSD": 0,
+  "computeCostUSD": null,
+  "meanMs": 147.21421999999984,
+  "hitsAt5": 5,
+  "results": [
+    {
+      "query": "mysore masala dosa",
+      "ms": 185.71690000000126,
+      "hit": true,
+      "candidates": 5
+    },
+    {
+      "query": "rava upma",
+      "ms": 134.72040000000015,
+      "hit": true,
+      "candidates": 5
+    },
+    {
+      "query": "medu vada",
+      "ms": 149.4421999999995,
+      "hit": true,
+      "candidates": 5
+    },
+    {
+      "query": "lemon rice",
+      "ms": 133.74029999999948,
+      "hit": true,
+      "candidates": 5
+    },
+    {
+      "query": "idli sambar",
+      "ms": 132.4512999999988,
+      "hit": true,
+      "candidates": 5
+    }
+  ]
+}

@@ -1,33 +1,39 @@
 # Twiggy Genie
 
-Order simulated meals in six Indian cities through a web assistant or an MCP client. All paths use the same PostgreSQL checkout. No payments, real deliveries or restaurant contact.
+Order simulated meals in six Indian cities through a web assistant or an MCP client. The Next.js 16 and React 19 frontend calls a NestJS and Fastify gateway. The browser, Genie and external assistants share one PostgreSQL checkout. No payments, real deliveries or restaurant contact.
 
 See [Connect a remote assistant](#connect-a-remote-assistant) for a test token and the eight tools. The included evaluation uses a local production build. A hosted URL and a live model run are pending.
 
 ## Run locally
 
-Use Node 24, pnpm 11.25.0, Docker Compose v2, OpenSSL and a free port 3000. Run commands from the repository root. The sample database is disposable. Keep hosted credentials out of the local test environment.
+Use Node 24, pnpm 11.25.0, Docker Compose v2, OpenSSL and free ports 3000, 4100–4106, 55432, 55672 and 56379. Run commands from the repository root. The sample database is disposable. Keep hosted credentials out of the local test environment.
 
 ```sh
 pnpm install --frozen-lockfile
-# Only create .env if one does not already exist
-test -f .env || (umask 077 && sed "s/REPLACE_ME/$(openssl rand -hex 24)/g" .env.example > .env)
-docker compose up -d --wait
+# Keep .env available for Neon
+test -f .env.twiggy-test || (umask 077 && sed "s/REPLACE_ME/$(openssl rand -hex 24)/g" .env.example > .env.twiggy-test)
+docker compose --env-file .env.twiggy-test up -d --wait
 pnpm check:env
 pnpm data:audit
 pnpm db:migrate
 pnpm db:seed
 pnpm db:seed
+pnpm check:roles
+pnpm eval:retrieval
 pnpm dev
 ```
 
-Open [127.0.0.1:3000](http://127.0.0.1:3000). Use the exact APP_ORIGIN, including the hostname, for browser writes. Keep this server running for HTTP tests. Alternatively, run `pnpm build && pnpm start` with the same environment. For a different port, set both PORT and APP_ORIGIN. Tests use the default port.
+Open [127.0.0.1:3000](http://127.0.0.1:3000). Use the exact APP_ORIGIN, including the hostname, for browser writes. Keep this server running for HTTP tests. Alternatively, run `pnpm build && pnpm start` with the same environment. The launcher starts gateway, identity, catalogue, cart, order and agent listeners in one process plus the Next.js server. It includes a worker when RABBITMQ_URL is present.
 
 Create an account with a synthetic address, 10+ character password, Bengaluru, vegetarian diet, peanut allergy and ₹500 budget. The delivery pin starts at the city centre. Edit it to estimate travel from another location within 50 km. Try “Order something spicy under ₹300 in 30 minutes, no peanuts”. Review the cart. A separate “yes” or confirmation click is required. A different example with a ₹4,000 budget is “order D2114”, “make it two”, “swap the dosa for something less spicy”. Enable memory in settings, wait for delivery and try “my usual” with an empty cart. The proposed repeat order leaves the cart empty until you decide.
 
 Try “Show me two dosas from Sweet Corner 85 under ₹600, no peanuts” with a higher profile budget. Selecting a match keeps the servings and restrictions. “Suggest a meal” uses India time to break rating ties. Supported Hinglish examples include “kam teekha dosa ₹500 ke andar, bina moongfali”, “haan, par do kar do” to edit quantity, “haan” to approve the visible preview and “nahi” to decline. The app checks the seven listed allergens. It has no cross-contact information.
 
 Genie can run without a provider using a limited English grammar, dish IDs, menu choices and explicit controls. To enable Gemini, supply GOOGLE_GENERATIVE_AI_API_KEY and GENIE_MODEL on the server. This sends the user's message to Google. Avoid private details in messages. The AI SDK requests a typed read-only proposal. The controller owns writes and approval handling. Unsupported language can require clarification. The live provider path needs independent testing.
+
+## Neon preview
+
+Follow [the deployment guide](DEPLOYMENT.md) to link Neon, migrate, seed and configure isolated services. With the CLI set to twiggy-preview, run `pnpm build` then `pnpm preview:neon`. Use `pnpm preview:neon --smoke` for a temporary run through the web proxy and all eight tools. Run local tests from a fresh shell with no exported remote database settings.
 
 ## Connect a remote assistant
 
@@ -66,7 +72,7 @@ Always pass the user's temporary restrictions to cart edits. A discovery call al
 
 ## Verification
 
-After migration and seeding, stop any server on port 3000. Keep the model key empty. On Windows, `corepack pnpm` can replace `pnpm` and Playwright can use installed Chrome or `CHROMIUM_PATH`. With native PostgreSQL, create a separate database called `twiggy_test`, set its loopback connection in the ignored `.env`, and omit Docker Compose.
+After migration and seeding, stop any server on port 3000. Keep the model key empty. On Windows, `corepack pnpm` can replace `pnpm` and Playwright can use installed Chrome or `CHROMIUM_PATH`. With native PostgreSQL, create a separate database called `twiggy_test`, set its loopback connection in the ignored `.env.twiggy-test`, and omit Docker Compose. Leave REDIS_URL and RABBITMQ_URL unset for this mode. Without pgvector, skip eval:retrieval. Local rate counters use PostgreSQL and tracking derives status from the stored schedule.
 
 ```sh
 pnpm lint
@@ -77,26 +83,27 @@ pnpm verify
 pnpm eval:report
 ```
 
-`verify` starts a loopback production server, checks all eight tools with the official SDK, runs Vitest and Playwright, evaluates all 40 prompts and stops the server. The checkout tests race 20 requests and temporarily change a test dish price. The planner test mocks the provider. To run individual checks against an already running local instance use the following commands.
+`verify` starts a loopback production server, checks all eight tools with the official SDK, checks discovery with MCP Inspector, runs Vitest and Playwright, evaluates all 40 prompts and stops the server. The checkout tests race 20 requests and temporarily change a test dish price. The planner test mocks the provider. To run individual checks against an already running local instance use the following commands.
 
 ```sh
 pnpm lint
 pnpm typecheck
 pnpm smoke
+pnpm inspector
 pnpm test
 pnpm exec playwright install chromium   # if needed
 pnpm test:e2e
 pnpm eval:live --base-url http://127.0.0.1:3000 --all
 ```
 
-`pnpm test` includes the unit, integration, contract and direct control suites. `pnpm eval:controls` runs just the controls. They include all nine closed venues, all eight injected descriptions, independent high-value approval flows, memory, cancellation and both SDK protocols. Tests create synthetic records. Run against a disposable database only. The CI workflow starts its own server. Its hosted run has not been verified here.
+`pnpm test` includes the unit, integration, contract and direct control suites. `pnpm eval:controls` runs just the controls. They include all nine closed venues, all eight injected descriptions, independent high-value approval flows, memory, cancellation and both SDK protocols. Tests create synthetic records. Run against a disposable database only. The CI workflow starts its own server. See the [Actions history](https://github.com/abhimaiya3175/Twiggy-Genie-order-food-from-any-AI-assistant/actions) for results.
 
 ### Measured sample results
 
-[Run summary](reports/summary.md) and [per-case JSONL](reports/cases.jsonl) cover the actual chat endpoint, MCP client and PostgreSQL. Infrastructure cost is unmeasured. Regenerate the table with `pnpm eval:report`.
+[Verification notes](reports/verification.md), [run summary](reports/summary.md) and [per-case JSONL](reports/cases.jsonl) cover the actual chat endpoint, MCP client and PostgreSQL. Infrastructure cost is unmeasured. Regenerate the table with `pnpm eval:report`.
 
 <!-- evaluation:start -->
-Measured on 127.0.0.1:3000 on 2026-12-25 with fallback. Source revision `e800e91ca5`.
+Measured on 127.0.0.1:3000 on 2026-12-25 with fallback. Source revision `457791b9c3`.
 
 | Metric | Result |
 |---|---|
@@ -106,8 +113,8 @@ Measured on 127.0.0.1:3000 on 2026-12-25 with fallback. Source revision `e800e91
 | Completed simulated orders | 17 |
 | Cases with constraint violations | 0 |
 | Mean tool calls | 3.125 |
-| Mean / median / p95 chat latency | 131.05 / 108 / 237 ms |
-| Mean time to first event | 9.35 ms |
+| Mean / median / p95 chat latency | 153.3 / 107 / 268 ms |
+| Mean time to first event | 12.8 ms |
 | Provider attempts / incomplete usage records | 0 / 0 |
 | Estimated model cost | Unmeasured |
 <!-- evaluation:end -->
@@ -121,21 +128,6 @@ All 40 original cases (13 distinct requests) use fresh users. The runner indepen
 
 Re-run with `pnpm eval:live --base-url "$BASE_URL" --all --require-model` for a provider-backed release. Export the matching MODEL_PRICING_JSON to the evaluation process. This strict mode fails on fallback or unavailable cost. Archive reports before rerunning because the two output files are replaced. Use a dated provider price record with numeric USD per million token fields input, cached and output, plus model and date. The estimate assumes output includes all billable generation. Validate provider accounting for the chosen model.
 
-## Vercel release
+## Release
 
-1. Provision separate PostgreSQL databases for preview and production, preferably in Singapore. Use TLS with sslmode=verify-full. From a trusted machine set DIRECT_DATABASE_URL to the unpooled owner connection for `pnpm db:migrate` and `pnpm db:seed`. Grant the runtime role access to the resulting tables. Keep owner credentials out of the app.
-2. Import the tested revision into Vercel as Next.js with Node 24 and pnpm. Use Vercel's project permissions or scoped VERCEL_TOKEN, VERCEL_ORG_ID and VERCEL_PROJECT_ID for CLI deployment. The included vercel.json selects sin1 and a daily cleanup cron. Build does not migrate data.
-3. Set APP_ENV, APP_ORIGIN (canonical HTTPS origin), pooled DATABASE_URL, GOOGLE_GENERATIVE_AI_API_KEY, GENIE_MODEL, MODEL_PRICING_JSON, DAILY_MODEL_BUDGET_USD, DAILY_MODEL_CALL_LIMIT, EVAL_TOKEN_ENABLED=true, and independent high-entropy RATE_HASH_SECRET and CRON_SECRET values. Supply MCP_ALLOWED_ORIGINS only for trusted browsers. Enable system VERCEL_URL. For protected self-requests supply VERCEL_AUTOMATION_BYPASS_SECRET only on the intended deployment. Keep grading routes publicly reachable with their application-level auth.
-4. Run `pnpm check:env` with the target environment, deploy a preview, verify health, run `pnpm smoke --base-url "$BASE_URL"`, connect Inspector and run the strict live evaluation. Repeat against production with simulated data. Roll back to the prior deployment if checks fail. No hosted deployment or real-model results are claimed here.
-
-For each deployed URL, set `BASE_URL` to its public origin and export the model rate card to the runner. The smoke script creates and cancels one simulated order using a fresh test account.
-
-```sh
-pnpm smoke --base-url "$BASE_URL"
-pnpm eval:live --base-url "$BASE_URL" --all --require-model
-pnpm eval:report
-```
-
-If the chat trace stops at discovery, check the deployment's self-request origin and protection bypass. If browser writes get 403, compare the address bar with APP_ORIGIN. A 503 from health requires checking seeded counts and server configuration.
-
-Read [ARCHITECTURE.md](ARCHITECTURE.md) for design decisions, boundaries and limitations.
+See [DEPLOYMENT.md](DEPLOYMENT.md) for Neon, Railway, Vercel, service credentials, verification and rollback. [ARCHITECTURE.md](ARCHITECTURE.md) describes checkout, delegated MCP access and recovery. [Retrieval measurements](reports/retrieval.json) cover five Bengaluru dish-name queries, separate from the intent evaluation. Local feature hashing does not establish semantic or multilingual recall.
