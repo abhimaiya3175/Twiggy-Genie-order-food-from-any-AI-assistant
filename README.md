@@ -9,7 +9,7 @@ Use Node 24, pnpm 11.25.0, Docker Compose v2, OpenSSL and a free port 3000. Run 
 ```sh
 pnpm install --frozen-lockfile
 # Only create .env if one does not already exist
-test -f .env || (umask 077 && sed "s/LOCAL_PASSWORD/$(openssl rand -hex 24)/g" .env.example > .env)
+test -f .env || (umask 077 && sed "s/REPLACE_ME/$(openssl rand -hex 24)/g" .env.example > .env)
 docker compose up -d --wait
 pnpm check:env
 pnpm data:audit
