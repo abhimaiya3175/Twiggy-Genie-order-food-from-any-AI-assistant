@@ -17,6 +17,7 @@ jobs:
           sed "s/REPLACE_ME/$(openssl rand -hex 24)/g" .env.example > .env
       - run: docker compose up -d --wait
       - run: pnpm check:env
+      - run: pnpm data:audit
       - run: pnpm db:migrate
       - run: pnpm db:seed
       - run: pnpm db:seed
@@ -24,10 +25,11 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm build
       - run: pnpm exec playwright install --with-deps chromium
-      - run: |
-          pnpm start > /tmp/twiggy-server.log 2>&1 &
-          curl -fsS --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:3000/api/health
-          pnpm smoke
-          pnpm test
-          pnpm test:e2e
-          pnpm eval:live --all
+      - run: pnpm verify
+      - run: pnpm eval:report
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: twiggy-evaluation
+          path: reports/
+          retention-days: 7

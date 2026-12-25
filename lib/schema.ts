@@ -57,6 +57,7 @@ export const filters = rules.extend(
   z
     .object({
       query: str,
+      restaurant: str,
       city: str,
       cuisine: str,
       veg: z.boolean(),
@@ -87,7 +88,10 @@ export const inputs = {
     replacement_dish_id: did.optional(),
   }),
   view_cart: z.strictObject({}),
-  preview_order: z.strictObject(write),
+  preview_order: z.strictObject({
+    ...write,
+    usual: z.literal(true).optional(),
+  }),
   place_order: z.strictObject({
     confirmation_id: id,
     challenge_id: id.optional(),

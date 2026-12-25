@@ -40,7 +40,12 @@ it("simulates exact boundaries", () => {
     expect(o.cancellable).toBe(i < 2);
   }
 });
-import { constraints } from "../lib/planner";
+import {
+  constraints,
+  normalizeRequest,
+  mealNow,
+  quantity,
+} from "../lib/planner";
 it("parses explicit exclusions, strict prices and ETA without interpreting egg as an allergy", () => {
   expect(
     constraints("something spicy under ₹300 in 30 minutes, no nuts"),
@@ -52,4 +57,83 @@ it("parses explicit exclusions, strict prices and ETA without interpreting egg a
   });
   expect(constraints("egg fried rice up to 200")).toEqual({ max_total: 200 });
   expect(() => constraints("allergic to sesame")).toThrow();
+});
+it("keeps the tightest price and time limits and rejects unsupported exclusions", () => {
+  expect(
+    constraints(
+      "within 30 minutes, under 25 minutes, budget ₹1,200, under ₹350, no milk or nuts",
+    ),
+  ).toEqual({
+    max_eta_minutes: 24,
+    max_total: 349,
+    exclude_allergens: ["dairy", "peanut", "tree_nut"],
+  });
+  expect(() => constraints("order pizza except sesame")).toThrow();
+  expect(() => constraints("order dosa under 300 and ₹100")).toThrow();
+});
+it("applies each diet and every listed allergen independently", () => {
+  const allowed = {
+    jain: ["jain"],
+    veg: ["jain", "veg"],
+    eggetarian: ["jain", "veg", "egg"],
+    nonveg: ["jain", "veg", "egg", "nonveg"],
+  };
+  for (const [diet, types] of Object.entries(allowed)) {
+    for (const kind of ["jain", "veg", "egg", "nonveg"]) {
+      const d = {
+        veg_type: kind === "jain" ? "veg" : kind,
+        jain_friendly: kind === "jain",
+        allergens: [],
+      } as unknown as Dish;
+      expect(issue(d, { diet: diet as keyof typeof allowed })).toBe(
+        types.includes(kind) ? undefined : "DIET",
+      );
+    }
+  }
+  for (const allergen of [
+    "peanut",
+    "tree_nut",
+    "dairy",
+    "egg",
+    "gluten",
+    "shellfish",
+    "soy",
+  ]) {
+    expect(
+      issue({ allergens: [allergen] } as Dish, {
+        exclude_allergens: [allergen],
+      }),
+    ).toBe("ALLERGEN");
+  }
+});
+it("understands supported Hinglish without treating a qualified yes as approval", () => {
+  const prompt = normalizeRequest(
+    "Do plate kam teekha dosa ₹700 ke andar, bina moongfali",
+  );
+  expect(quantity(prompt)).toBe(2);
+  expect(constraints(prompt)).toMatchObject({
+    max_spice: 2,
+    max_total: 699,
+    exclude_allergens: ["peanut"],
+  });
+  expect(normalizeRequest("Haan, par do kar do")).toBe("make it two");
+  expect(() => constraints(normalizeRequest("dosa bina til"))).toThrow();
+  expect(constraints("dosa, no peanuts, milk, eggs").exclude_allergens).toEqual(
+    ["dairy", "egg", "peanut"],
+  );
+});
+it("uses India time at all four meal boundaries", () => {
+  for (const [hour, meal] of [
+    [5, "Breakfast"],
+    [11, "Lunch"],
+    [16, "Snack"],
+    [19, "Dinner"],
+  ] as const)
+    expect(
+      mealNow(
+        new Date(
+          "2026-12-25T" + String(hour).padStart(2, "0") + ":00:00+05:30",
+        ),
+      ).name,
+    ).toBe(meal);
 });

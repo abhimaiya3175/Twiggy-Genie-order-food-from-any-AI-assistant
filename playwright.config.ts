@@ -7,9 +7,11 @@ export default defineConfig({
   use: {
     baseURL: "http://127.0.0.1:3000",
     launchOptions: {
-      executablePath: existsSync("/usr/bin/chromium")
-        ? "/usr/bin/chromium"
-        : undefined,
+      executablePath: [
+        process.env.CHROMIUM_PATH,
+        "/usr/bin/chromium",
+        "C:/Program Files/Google/Chrome/Application/chrome.exe",
+      ].find((path) => path && existsSync(path)),
     },
   },
 });

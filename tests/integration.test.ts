@@ -23,18 +23,33 @@ it("rejects unsafe items, version races, stale approvals and foreign users", asy
   const valid = await preview();
   expect((await request("orders", b, valid)).status).toBe(409);
   const races = await Promise.all(
-    Array.from({ length: 6 }, () => request("orders", a, valid)),
+    Array.from({ length: 20 }, () => request("orders", a, valid)),
   );
   expect(races.filter((x) => x.status === 201)).toHaveLength(1);
   const orders = (await request("orders", a)).data.orders;
   expect(orders).toHaveLength(1);
-  expect((await request("orders/" + orders[0].order_id, b)).status).toBe(404);
+  const path = "orders/" + orders[0].order_id;
+  expect((await request(path, b)).status).toBe(404);
+  expect((await request(path + "/cancel", b, {})).status).toBe(404);
+  expect((await request(path + "/events", b)).status).toBe(404);
+  expect((await request("cart", a)).data.items).toEqual([]);
 }, 30000);
 it("expires and challenges high values, deduplicates retries", async () => {
   const a = await user(4000);
   const add = { dish_id: "D2114", quantity: 8, idempotency_key: "repeat-key" };
-  for (let i = 0; i < 2; i++)
-    expect((await request("cart/items", a, add)).data.total).toBe(2176);
+  const retries = await Promise.all(
+    Array.from({ length: 20 }, () => request("cart/items", a, add)),
+  );
+  expect(retries.every((r) => r.status === 200 && r.data.total === 2176)).toBe(
+    true,
+  );
+  expect((await request("cart", a)).data).toMatchObject({
+    version: 2,
+    total: 2176,
+  });
+  expect(
+    (await request("cart/items", a, { ...add, quantity: 1 })).data.code,
+  ).toBe("KEY_CONFLICT");
   const preview = async () => ({
     confirmation_id: (await request("orders/preview", a, {})).data
       .confirmation_id,
@@ -130,4 +145,34 @@ it("supports session settings, personal bearer issuance and revocation, with CSR
     ).status,
   ).toBe(204);
   expect((await request("cart", token)).status).toBe(401);
+});
+it("rejects missing consent, a superseded preview and changes to a catalogue price", async () => {
+  const a = await user();
+  expect((await request("orders", a, {})).status).toBe(422);
+  expect((await request("cart/items", a, { dish_id: "D2101" })).status).toBe(
+    200,
+  );
+  const old = (await request("orders/preview", a, {})).data;
+  const live = (await request("orders/preview", a, {})).data;
+  expect(
+    (await request("orders", a, { confirmation_id: old.confirmation_id })).data
+      .code,
+  ).toBe("STALE_CART");
+  const db = new Pool({ connectionString: process.env.DATABASE_URL });
+  const change = async (price: number) =>
+    db.query(
+      "update dishes set info=jsonb_set(info,'{price}',to_jsonb($1::integer)) where id='D2101'",
+      [price],
+    );
+  try {
+    await change(live.total + 1);
+    expect(
+      (await request("orders", a, { confirmation_id: live.confirmation_id }))
+        .data.code,
+    ).toBe("STALE_CART");
+    expect((await request("orders", a)).data.orders).toHaveLength(0);
+  } finally {
+    await change(live.total);
+    await db.end();
+  }
 });

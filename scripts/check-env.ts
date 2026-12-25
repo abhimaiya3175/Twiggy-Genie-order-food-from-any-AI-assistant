@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import assert from "node:assert/strict";
+import { z } from "zod";
 if (existsSync(".env")) process.loadEnvFile(".env");
 const env = process.env;
 assert.equal(process.versions.node.split(".")[0], "24");
@@ -41,9 +42,20 @@ if (["production", "preview"].includes(env.APP_ENV!)) {
   );
   assert(Number(env.DAILY_MODEL_BUDGET_USD) > 0, "Set DAILY_MODEL_BUDGET_USD");
   assert(
-    JSON.parse(env.MODEL_PRICING_JSON!).model === env.GENIE_MODEL,
-    "Check rate card model",
+    z.coerce.number().int().positive().safeParse(env.DAILY_MODEL_CALL_LIMIT)
+      .success,
+    "Set DAILY_MODEL_CALL_LIMIT",
   );
+  const prices = z
+    .object({
+      model: z.string(),
+      date: z.iso.date(),
+      input: z.number().positive(),
+      cached: z.number().nonnegative(),
+      output: z.number().positive(),
+    })
+    .parse(JSON.parse(env.MODEL_PRICING_JSON!));
+  assert(prices.model === env.GENIE_MODEL, "Check rate card model");
   assert(
     env.EVAL_TOKEN_ENABLED === "true",
     "Enable eval on the competition deployment",

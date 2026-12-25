@@ -184,6 +184,14 @@ it("binds chat challenges to distinct turns and refs, supports memory and milder
         .code,
     ).toBe("TOO_LATE");
     expect((await turn("my usual")).preview.total).toBe(2176);
+    expect((await request("cart", token)).data.items).toEqual([]);
+    await turn("no");
+    expect((await request("cart", token)).data.items).toEqual([]);
+    const usual = await turn("my usual");
+    const again = await turn("yes", usual.preview.preview_ref);
+    expect((await turn("yes", again.second.preview_ref)).order.total).toBe(
+      2176,
+    );
   } finally {
     await pool.end();
   }

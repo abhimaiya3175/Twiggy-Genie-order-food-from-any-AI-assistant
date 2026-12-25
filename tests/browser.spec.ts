@@ -38,3 +38,48 @@ test("mobile signup, edit cart through MCP, consent and pushed tracking", async 
     await page.evaluate(() => document.body.scrollWidth <= innerWidth),
   ).toBe(true);
 });
+test("desktop keeps serving counts and restrictions through suggestions and personal token settings", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  const password = crypto.randomUUID();
+  await page.getByLabel("Email").fill(crypto.randomUUID() + "@example.org");
+  await page.getByLabel("Password").fill(password);
+  await page.getByLabel("Delivery address").fill("Test corner");
+  await page.getByLabel("Budget").fill("4000");
+  await page.getByRole("button", { name: "Create account" }).click();
+  const send = async (message: string) => {
+    await page.getByLabel("Message Genie").fill(message);
+    await page.getByLabel("Send", { exact: true }).click();
+  };
+  await send("order paneer from Sweet Corner 85");
+  await expect(page.getByText(/eligible match/)).toBeVisible();
+  await expect(page.getByText("Your picks will appear here.")).toBeVisible();
+  await send("show me two dosas from Sweet Corner 85 under ₹600, no peanuts");
+  await page
+    .getByRole("button", { name: /2 × .*Dosa/ })
+    .first()
+    .click();
+  await expect(page.locator("aside .line b").first()).toContainText("2 ×");
+  await expect(page.locator("aside")).toContainText("₹599 limit");
+  await page.getByRole("button", { name: "Clear cart" }).click();
+  await expect(page.getByText("Cart cleared.")).toBeVisible();
+  await send("kam teekha dosa ₹500 ke andar, bina moongfali");
+  await expect(page.getByText(/Simulated order karein/)).toBeVisible();
+  await send("Nahi");
+  await expect(page.getByRole("button", { name: "Confirm order" })).toHaveCount(
+    0,
+  );
+  await page.getByRole("button", { name: "Bengaluru" }).click();
+  await page.getByLabel("Current password").fill(password);
+  await page.getByRole("button", { name: "Create token" }).click();
+  await expect(page.getByLabel(/Copy now/)).toBeVisible();
+  await page.getByRole("button", { name: "Revoke" }).click();
+  await expect(page.getByRole("button", { name: "Revoke" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Back to chat" }).click();
+  await page.setViewportSize({ width: 360, height: 800 });
+  expect(
+    await page.evaluate(() => document.body.scrollWidth <= innerWidth),
+  ).toBe(true);
+});

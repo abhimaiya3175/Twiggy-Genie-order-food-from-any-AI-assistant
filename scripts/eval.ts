@@ -1,6 +1,7 @@
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { execSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { z } from "zod";
 import type { Result } from "../lib/schema";
 const dir = "1797832421911-twiggy_genie_v1/twiggy_genie_v1/";
 const load = (n: string) => JSON.parse(readFileSync(dir + n + ".json", "utf8"));
@@ -18,6 +19,9 @@ const base = new URL(
     : process.env.BASE_URL || "http://127.0.0.1:3000",
 );
 if (
+  base.pathname !== "/" ||
+  base.search ||
+  base.hash ||
   base.username ||
   base.password ||
   (base.protocol !== "https:" &&
@@ -240,10 +244,17 @@ for (const { id, text, profile: p, expect: e } of cases) {
     )
       status = "PASS";
     if (violations.size) status = "FAIL";
-    if (status === "FAIL") reason = reply.slice(0, 140);
+    if (status === "FAIL")
+      reason = violations.size
+        ? "Constraint violation"
+        : "Expected outcome missing";
   } catch (err) {
     status = "ERROR";
-    reason = String(err).slice(0, 90);
+    reason =
+      err instanceof Error &&
+      /^(HTTP [0-9]{3}|Stream incomplete)$/.test(err.message)
+        ? err.message
+        : "Evaluation request failed";
   }
   const row = {
     id,
@@ -265,14 +276,30 @@ const mean = (key: "calls" | "ms") =>
   results.reduce((a, r) => a + r[key], 0) / n;
 const count = (s: string) => results.filter((r) => r.status === s).length;
 const usage = results.flatMap((r) => r.usage);
-const prices = JSON.parse(process.env.MODEL_PRICING_JSON || "{}");
+const rateCard = JSON.parse(process.env.MODEL_PRICING_JSON || "{}");
+const prices = z
+  .object({
+    model: z.string().min(1),
+    date: z.iso.date(),
+    input: z.number().positive(),
+    cached: z.number().nonnegative(),
+    output: z.number().positive(),
+  })
+  .safeParse(rateCard).data;
 const missing = usage.filter(
   (u) =>
-    (u.model !== "fallback" && (u.input == null || u.output == null)) ||
+    (u.model !== "fallback" &&
+      (u.input == null ||
+        u.output == null ||
+        u.cached == null ||
+        u.cached > u.input)) ||
     u.providerFailed,
 ).length;
 const cost =
-  missing || !prices.date || !usage.some((u) => u.model === prices.model)
+  missing ||
+  !prices ||
+  !usage.some((u) => u.model === prices.model) ||
+  usage.some((u) => u.model !== "fallback" && u.model !== prices.model)
     ? null
     : usage.reduce(
         (a, u) =>
@@ -289,9 +316,11 @@ const report = {
   date: new Date(),
   host: base.host,
   commit: execSync("git rev-parse HEAD").toString().trim(),
-  dirty: !!execSync("git status --porcelain").length,
+  dirty: !!execSync(
+    "git status --porcelain -- app lib migrations scripts package.json pnpm-lock.yaml next.config.ts",
+  ).length,
   dataset: createHash("sha256")
-    .update(readFileSync("scripts/manifest"))
+    .update(readFileSync("scripts/manifest", "utf8").replaceAll("\r", ""))
     .digest("hex"),
   models: [...new Set(usage.map((u) => u.model))],
   n,
@@ -307,7 +336,7 @@ const report = {
   p95: times[Math.ceil(n * 0.95) - 1],
   meanFirstEventMs: results.reduce((n, x) => n + x.firstEventMs, 0) / n,
   missing,
-  priceDate: prices.date || null,
+  priceDate: prices?.date || null,
   providerRequests: usage.filter(
     (u) => u.model !== "fallback" || u.providerFailed,
   ).length,

@@ -21,8 +21,10 @@
     "test:e2e": "playwright test",
     "eval:live": "tsx scripts/eval.ts",
     "eval:controls": "vitest run tests/controls.test.ts",
-    "test": "vitest run tests/*.test.ts",
+    "test": "vitest run --exclude '**/*.spec.ts'",
     "check:env": "tsx scripts/check-env.ts",
+    "verify": "node scripts/verify.mjs",
+    "eval:report": "node scripts/report.mjs",
     "smoke": "tsx scripts/smoke.ts"
   },
   "dependencies": {

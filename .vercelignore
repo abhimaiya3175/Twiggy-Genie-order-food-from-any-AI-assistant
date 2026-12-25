@@ -1,0 +1,7 @@
+.env*
+.vscode
+reports
+test-results
+playwright-report
+*.tsbuildinfo
+1797832421911-twiggy_genie_v1

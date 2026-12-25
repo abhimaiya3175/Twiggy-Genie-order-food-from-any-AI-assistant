@@ -435,3 +435,30 @@ article b {
     padding: 16px 0;
   }
 }
+.settings {
+  gap: 30px;
+}
+.tokens {
+  border-top: 1px solid var(--edge);
+  padding-top: 24px;
+}
+.bubble button small {
+  margin-top: 5px;
+  font-weight: normal;
+}
+@media (max-width: 400px) {
+  header {
+    padding-inline: 12px;
+  }
+  header .row {
+    gap: 2px;
+  }
+  .brand {
+    font-size: 18px;
+  }
+  .brand span {
+    width: 26px;
+    height: 26px;
+    margin-right: 2px;
+  }
+}

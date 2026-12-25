@@ -18,7 +18,13 @@ import {
   type Dish,
   type Rules,
 } from "./schema";
-import { constraints, plan, quantity } from "./planner";
+import {
+  constraints,
+  plan,
+  quantity,
+  normalizeRequest,
+  mealNow,
+} from "./planner";
 const input = z.strictObject({
   message: z.string().trim().min(1).max(2000),
   client_turn_id: z.uuid(),
@@ -29,6 +35,10 @@ type State = {
   pending?: { id: string; ref: string; challenge?: string; total: number };
   order?: string;
   choices?: Dish[];
+  servings?: number;
+  choiceVersion?: number;
+  cancel?: string;
+  hinglish?: boolean;
   constraints?: Rules;
 };
 type Event = { name: string; data: object };
@@ -94,11 +104,18 @@ export async function chat(actor: Actor, raw: unknown) {
         permission(name, params),
         delegated.id,
       ]);
+      const started = performance.now();
       send("tool", { name, step: calls });
       const result = await client.callTool(
         { name, arguments: params },
         { timeout: 8000, signal: deadline },
       );
+      send("tool_end", {
+        name,
+        step: calls,
+        ok: !result.isError,
+        ms: Math.round(performance.now() - started),
+      });
       if (result.isError) {
         const first = (result.content as { text: string }[])[0];
         let data;
@@ -119,24 +136,39 @@ export async function chat(actor: Actor, raw: unknown) {
       if (name === "view_cart" || name === "add_to_cart") send("cart", parsed);
       return parsed;
     };
-    const preview = async (version: number, extra?: Rules) => {
+    const preview = async (version: number, extra?: Rules, usual?: true) => {
       const { confirmation_id, ...p } = await call("preview_order", {
         expected_version: version,
         idempotency_key: turn + ":preview",
         constraints: extra,
+        usual,
       });
       state.pending = {
         ref: randomUUID(),
         id: confirmation_id,
         total: p.total,
       };
-      send("preview", { ...p, preview_ref: state.pending.ref });
-      return `Review ${p.restaurant_name} · ₹${p.total} · ${p.eta_minutes} min.${p.requires_second_confirmation ? " Two approvals required." : ""} Place this simulated order?`;
+      send("preview", { ...p, preview_ref: state.pending.ref, usual: !!usual });
+      return `${usual ? "Your usual at" : "Review"} ${p.restaurant_name} · ₹${p.total} · ${p.eta_minutes} min.${p.requires_second_confirmation ? " Two approvals required." : ""} ${state.hinglish ? "Simulated order karein? Haan / Nahi" : "Place this simulated order?"}`;
     };
     const processTurn = async () => {
-      const s = norm(x.message),
+      const s = normalizeRequest(x.message),
         pending = state.pending;
+      if (
+        /\b(haan|nahi|teekha|bina|dikhao|ke andar|do plate)\b/i.test(x.message)
+      )
+        state.hinglish = true;
+      const cancelling = state.cancel;
+      delete state.cancel;
       if (approved.test(s)) {
+        if (cancelling && !x.preview_ref) {
+          const order = await call("cancel_order", {
+            order_id: cancelling,
+            idempotency_key: turn,
+          });
+          send("order", order);
+          return "Your order was cancelled.";
+        }
         if (!pending || x.preview_ref !== pending.ref)
           return "Please request a fresh preview before confirming.";
         const order = await call("place_order", {
@@ -160,14 +192,18 @@ export async function chat(actor: Actor, raw: unknown) {
       }
       if (/^(no|stop|never mind|cancel)[.!]*$/.test(s))
         return "I stopped checkout. Your cart is still editable.";
-      if (/^(track|status|cancel)( my)?( order)?[.!]*$/.test(s)) {
-        if (!state.order)
-          return "Which order? Choose it in your order history.";
-        const o = await call(
-          s.startsWith("cancel") ? "cancel_order" : "track_order",
-          { order_id: state.order },
-        );
+      const tracking = s.match(
+        /^(track|status|cancel)(?: my)?(?: order)?(?: ([a-f0-9-]{36}))?[.!]*$/,
+      );
+      if (tracking) {
+        const order_id = tracking[2] || state.order;
+        if (!order_id) return "Which order? Choose it in your order history.";
+        const o = await call("track_order", { order_id });
         send("order", o);
+        if (tracking[1] === "cancel" && o.cancellable) {
+          state.cancel = o.order_id;
+          return `Cancel your ₹${o.total} order from ${o.restaurant_name}? Reply yes to cancel.`;
+        }
         return "Order status: " + o.status.replaceAll("_", " ");
       }
       const c = await call("view_cart", {});
@@ -179,6 +215,19 @@ export async function chat(actor: Actor, raw: unknown) {
         return c.total
           ? "Your cart totals ₹" + c.total + "."
           : "Your cart is empty.";
+      const selection = s.match(/^add (d\d{4})$/)?.[1];
+      const selected = state.choices?.find(
+        (d) => norm(d.dish_id) === selection,
+      );
+      const saved = {
+        quantity: state.servings,
+        constraints: state.constraints,
+        version: state.choiceVersion,
+      };
+      delete state.choices;
+      delete state.servings;
+      delete state.constraints;
+      delete state.choiceVersion;
       if (s === "clear cart") {
         await call("add_to_cart", { ...write, action: "clear" });
         delete state.choices;
@@ -205,6 +254,8 @@ export async function chat(actor: Actor, raw: unknown) {
           ? preview(updated.version)
           : "Cart is empty.";
       };
+      if (/\b(?:swap|replace)\b/.test(s) && !/less spicy/.test(s))
+        return "Which dish should I replace, and should I look for a milder option?";
       if (/\b(make (it|that)|swap|replace|remove|less spicy)\b/.test(s)) {
         const target = c.items.filter(
           (i) =>
@@ -254,25 +305,19 @@ export async function chat(actor: Actor, raw: unknown) {
         return edit({ action: "set", dish_id, quantity: n });
       }
       if (/\busual\b/.test(s)) {
-        const prior = (
-          await pool.query(
-            `select snapshot from orders join users on users.id=orders.uid where uid=$1 and profile->>'remember_usual'='true' and cancelled is null and placed+schedule[5]*interval '1 second'<=now() order by placed desc limit 1`,
-            [uid],
-          )
-        ).rows[0];
-        if (!prior || prior.snapshot.items.length !== 1)
-          return "I need a past single-dish delivery and memory enabled. What should we try?";
-        const line = prior.snapshot.items[0];
-        return edit({ dish_id: line.dish.dish_id, quantity: line.quantity });
+        if (c.items.length)
+          return "Your cart already has food. Clear it before requesting your usual?";
+        return preview(c.version, hard, true);
       }
-      const selected = state.choices?.find(
-        (d) => s === "add " + norm(d.dish_id),
-      );
-      if (selected)
+      if (selected) {
+        if (saved.version !== c.version)
+          return "Your cart or profile changed. Would you like fresh suggestions?";
         return edit({
           dish_id: selected.dish_id,
-          constraints: state.constraints,
+          quantity: saved.quantity,
+          constraints: saved.constraints,
         });
+      }
       const proposal = await plan(x.message, hard, (data) =>
         send("usage", data),
       );
@@ -281,10 +326,17 @@ export async function chat(actor: Actor, raw: unknown) {
       const queryRules = rules.parse(
         Object.fromEntries(Object.entries(f).filter(([k]) => k in rules.shape)),
       );
+      if (c.restaurant_id && !f.restaurant) f.restaurant = c.restaurant_id;
       const result = await call("search_restaurants", f);
-      const choices = result.restaurants.flatMap((r) => r.matches);
+      const choices = result.restaurants
+        .flatMap((r) => r.matches)
+        .filter(
+          (d) =>
+            c.total + d.price * (f.quantity ?? 1) <=
+            Math.min(c.budget, f.max_total ?? c.budget),
+        );
       if (!choices.length)
-        return `I can’t find an eligible match in your city within ₹${Math.min(c.budget, f.max_total ?? c.budget)} and your restrictions.${(f.quantity ?? 1) > 5 ? " Totals over ₹2,000 need two approvals." : ""} Would you like another dish?`;
+        return `I can’t find an eligible match${f.restaurant ? " at " + f.restaurant : " in your city"}${f.query ? " for " + f.query : ""} within ₹${Math.min(c.budget, f.max_total ?? c.budget)} and your restrictions.${(f.quantity ?? 1) > 5 ? " Totals over ₹2,000 need two approvals." : ""} Would you like another dish?`;
       const d =
         choices.find(
           (d) =>
@@ -295,10 +347,27 @@ export async function chat(actor: Actor, raw: unknown) {
             ),
         ) ?? choices[0];
       if (proposal.browse) {
+        const meal =
+          !f.query &&
+          !f.cuisine &&
+          !f.restaurant &&
+          !/breakfast|lunch|dinner|snack/.test(s)
+            ? mealNow()
+            : undefined;
+        if (meal)
+          choices.sort(
+            (a, b) =>
+              b.rating - a.rating ||
+              Number(meal.match.test(b.name)) - Number(meal.match.test(a.name)),
+          );
         state.choices = choices.slice(0, 3);
         state.constraints = queryRules;
-        send("choices", { items: state.choices });
-        return "Which one would you like?";
+        state.servings = f.quantity;
+        state.choiceVersion = c.version;
+        send("choices", { items: state.choices, quantity: f.quantity });
+        return meal
+          ? `${meal.name} ideas for this time in India. Which one would you like?`
+          : "Which one would you like?";
       }
       return edit({
         dish_id: d.dish_id,
@@ -336,12 +405,16 @@ export async function chat(actor: Actor, raw: unknown) {
       const code = e instanceof Failure ? e.code : "TOOL_FAILED";
       send("notice", { code });
       message =
-        code === "SECOND_CONFIRMATION_REQUIRED"
-          ? `₹${state.pending?.total} is over ₹2,000. Confirm this total a second time?`
-          : `I stopped (${code.replaceAll("_", " ").toLowerCase()}). Check the cart and orders before retrying.`;
+        code === "MEMORY_DISABLED" || code === "NO_ELIGIBLE_USUAL"
+          ? "I need memory enabled and a past delivery that fits your preferences. What would you like instead?"
+          : code === "SECOND_CONFIRMATION_REQUIRED"
+            ? `₹${state.pending?.total} is over ₹2,000. Confirm this total a second time?`
+            : `I stopped (${code.replaceAll("_", " ").toLowerCase()}). Check the cart and orders before retrying.`;
     } finally {
       await client.close().catch(() => {});
     }
+    const chunks = message.match(/.{1,38}(?:\s|$)|\S+\s*/gu) ?? [message];
+    for (const text of chunks) events.push({ name: "delta", data: { text } });
     events.push({ name: "reply", data: { message } });
     await tx(async (db) => {
       check(
@@ -360,6 +433,7 @@ export async function chat(actor: Actor, raw: unknown) {
       ]);
       await db.query("delete from tokens where id=$1", [delegated.id]);
     });
+    for (const text of chunks) emit("delta", { text });
     emit("reply", { message });
   });
 }

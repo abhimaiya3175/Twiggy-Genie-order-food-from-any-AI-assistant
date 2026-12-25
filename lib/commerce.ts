@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { tx, check, digest, type DB } from "./db";
+import { tx, check, digest, type DB, Failure } from "./db";
 import type { Actor } from "./auth";
 import { catalog, issue, merge, search } from "./policy";
 import {
@@ -151,6 +151,45 @@ export function renderOrder(row: {
     replayed: false,
   });
 }
+// Quote an opted-in suggestion without mutating the live cart.
+async function suggestUsual(db: DB, u: User, extra?: Rules) {
+  check(u.profile.remember_usual, "MEMORY_DISABLED");
+  check(!Object.keys(u.lines).length, "CART_NOT_EMPTY");
+  const history = await db.query(
+    `with recent as (
+       select placed,snapshot from orders where uid=$1 and cancelled is null
+       and placed+schedule[5]*interval '1 second' <= clock_timestamp()
+       order by placed desc limit 10
+     )
+     select item->'dish'->>'dish_id' as id,
+       (array_agg((item->>'quantity')::int order by placed desc))[1] as quantity
+     from recent cross join lateral jsonb_array_elements(snapshot->'items') item
+     group by 1 order by count(*) desc, max(placed) desc, 1`,
+    [u.id],
+  );
+  const rules = merge(u.rules, extra);
+  const eligible = merge(rules, {
+    diet: u.profile.diet,
+    max_total: u.profile.budget,
+    exclude_allergens: u.profile.allergens,
+  });
+  const menu = await catalog(
+    db,
+    u.profile,
+    undefined,
+    history.rows.map((row) => row.id),
+  );
+  for (const { id, quantity } of history.rows) {
+    const match = menu.find(({ d }) => d.dish_id === id);
+    if (
+      match?.r.is_open &&
+      !issue(match.d, eligible) &&
+      match.d.price * quantity <= eligible.max_total!
+    )
+      return { lines: { [id]: { quantity } }, rules };
+  }
+  throw new Failure("NO_ELIGIBLE_USUAL");
+}
 async function run(db: DB, u: User, a: Actor, t: Tool, raw: unknown) {
   const uid = u.id;
   if (t === "search_restaurants")
@@ -180,7 +219,9 @@ async function run(db: DB, u: User, a: Actor, t: Tool, raw: unknown) {
   }
   const source = a.context || "external";
   if (t === "add_to_cart" || t === "preview_order") {
-    const x = inputs.add_to_cart.parse(raw);
+    const usual =
+      t === "preview_order" && inputs.preview_order.parse(raw).usual;
+    const x: z.infer<typeof inputs.add_to_cart> = inputs[t].parse(raw);
     check(
       !x.expected_version || u.revision === x.expected_version,
       "STALE_CART",
@@ -190,7 +231,8 @@ async function run(db: DB, u: User, a: Actor, t: Tool, raw: unknown) {
         ? (await cart(db, u)).cart.restaurant_id
         : null;
     if (t === "add_to_cart") edit(u, x);
-    if (x.constraints) {
+    const suggestion = usual ? await suggestUsual(db, u, x.constraints) : null;
+    if (x.constraints && !usual) {
       const r = merge(u.rules, x.constraints);
       if (t === "add_to_cart") {
         r.min_spice = u.rules.min_spice;
@@ -198,8 +240,9 @@ async function run(db: DB, u: User, a: Actor, t: Tool, raw: unknown) {
       }
       u.rules = r;
     }
-    if (t === "add_to_cart" || x.constraints) u.revision++;
-    const snapshot = await cart(db, u);
+    if (t === "add_to_cart" || (x.constraints && !usual)) u.revision++;
+    const quoted = suggestion ? { ...u, ...suggestion } : u;
+    const snapshot = await cart(db, quoted);
     const c = snapshot.cart;
     if (originalVenue)
       check(originalVenue === c.restaurant_id, "DIFFERENT_RESTAURANT");
@@ -216,8 +259,14 @@ async function run(db: DB, u: User, a: Actor, t: Tool, raw: unknown) {
     check(c.can_preview, "EMPTY_CART");
     const row = (
       await db.query(
-        "insert into previews(uid,source,revision,fingerprint) values($1,$2,$3,$4) returning id,expires",
-        [uid, source, u.revision, fingerprint([snapshot, u.version, u.rules])],
+        "insert into previews(uid,source,revision,fingerprint,suggestion) values($1,$2,$3,$4,$5) returning id,expires",
+        [
+          uid,
+          source,
+          u.revision,
+          fingerprint([snapshot, u.version, quoted.rules]),
+          suggestion,
+        ],
       )
     ).rows[0];
     return {
@@ -244,6 +293,14 @@ async function run(db: DB, u: User, a: Actor, t: Tool, raw: unknown) {
   check(!row.used, "CONFIRMATION_USED");
   check(row.valid, "EXPIRED");
   check(!row.void && row.revision === u.revision, "STALE_CART");
+  if (row.suggestion) {
+    check(
+      u.profile.remember_usual && !Object.keys(u.lines).length,
+      "STALE_CART",
+    );
+    u.lines = row.suggestion.lines;
+    u.rules = row.suggestion.rules;
+  }
   const snapshot = await cart(db, u),
     c = snapshot.cart;
   check(
@@ -259,6 +316,8 @@ async function run(db: DB, u: User, a: Actor, t: Tool, raw: unknown) {
     ]);
     return {
       code: "SECOND_CONFIRMATION_REQUIRED",
+      confirmation_id: row.id,
+      expires_at: row.expires.toISOString(),
       challenge_id: challenge,
       total: c.total,
     };
@@ -280,7 +339,7 @@ async function run(db: DB, u: User, a: Actor, t: Tool, raw: unknown) {
   );
   const order = (
     await db.query(
-      "insert into orders(uid,preview,snapshot) values($1,$2,$3) returning *,clock_timestamp() stamp",
+      "insert into orders(uid,preview,snapshot,cart_revision) values($1,$2,$3,$4) returning *,clock_timestamp() stamp",
       [
         uid,
         row.id,
@@ -289,6 +348,7 @@ async function run(db: DB, u: User, a: Actor, t: Tool, raw: unknown) {
           restaurant_name: snapshot.name,
           destination: u.profile.address,
         },
+        u.revision,
       ],
     )
   ).rows[0];

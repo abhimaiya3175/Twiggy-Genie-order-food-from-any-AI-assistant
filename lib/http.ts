@@ -16,7 +16,9 @@ export function fail(e: unknown) {
       headers:
         error.status === 401
           ? { "WWW-Authenticate": 'Bearer realm="twiggy"' }
-          : {},
+          : error.status === 429
+            ? { "Retry-After": "60" }
+            : {},
     },
   );
 }

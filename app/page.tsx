@@ -27,6 +27,11 @@ type Message = {
   text: string;
   trace?: boolean;
   choices?: Dish[];
+  servings?: number;
+  turn?: string;
+  step?: number;
+  pending?: boolean;
+  failed?: boolean;
   preview?: Preview;
 };
 async function api(
@@ -202,6 +207,82 @@ function Lines({
     </>
   );
 }
+function AccessTokens() {
+  const [tokens, setTokens] = useState<{ id: string; expires_at: string }[]>(
+    [],
+  );
+  const [issued, setIssued] = useState("");
+  const [problem, setProblem] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function update(id?: string, password?: string) {
+    setBusy(true);
+    setProblem("");
+    setIssued("");
+    try {
+      if (id) await api("auth/tokens/" + id, undefined, "DELETE");
+      if (password) setIssued((await api("auth/tokens", { password })).token);
+      setTokens(await api("auth/tokens"));
+    } catch (e) {
+      setProblem(e instanceof Error ? e.message : "Could not load tokens");
+    } finally {
+      setBusy(false);
+    }
+  }
+  useEffect(() => {
+    void Promise.resolve().then(() => update());
+  }, []);
+  return (
+    <form
+      className="tokens"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const password = String(new FormData(e.currentTarget).get("password"));
+        e.currentTarget.reset();
+        void update(undefined, password);
+      }}
+    >
+      <h2>Connect an assistant</h2>
+      <small>
+        Use a personal bearer token with {location.origin}/mcp. It gives the
+        assistant access to your cart and simulated orders.
+      </small>
+      <label>
+        Current password
+        <input
+          type="password"
+          name="password"
+          autoComplete="current-password"
+          required
+        />
+      </label>
+      <button disabled={busy} className="primary">
+        Create token
+      </button>
+      {issued && (
+        <label>
+          Copy now. This token is shown once.
+          <input readOnly value={issued} onFocus={(e) => e.target.select()} />
+        </label>
+      )}
+      {tokens.map((t) => (
+        <div className="row" key={t.id}>
+          <small>
+            {t.id.slice(0, 8)} · Expires{" "}
+            {new Date(t.expires_at).toLocaleDateString()}
+          </small>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void update(t.id)}
+          >
+            Revoke
+          </button>
+        </div>
+      ))}
+      {problem && <p role="alert">{problem}</p>}
+    </form>
+  );
+}
 const prompts = [
   "Something spicy under ₹300",
   "Show me dosas",
@@ -219,10 +300,59 @@ export default function Home() {
     [orders, setOrders] = useState<Order[]>([]),
     [text, setText] = useState(""),
     [approval, setApproval] = useState<string>(),
+    [expires, setExpires] = useState<number>(),
+    [choiceTurn, setChoiceTurn] = useState<string>(),
     [chat, setChat] = useState<string>(),
     [menu, setMenu] = useState<Dish[]>([]),
     [checked, setChecked] = useState(false);
   const bottom = useRef<HTMLDivElement>(null);
+  const channel = useRef<BroadcastChannel | null>(null);
+  const activeCart = cart?.cart_id;
+  const revision = cart?.version;
+  useEffect(() => {
+    if (!approval || !expires) return;
+    const timer = setTimeout(
+      () => {
+        setApproval(undefined);
+        setError("That preview expired. Review your cart for a new total.");
+      },
+      Math.max(0, expires - Date.now()),
+    );
+    return () => clearTimeout(timer);
+  }, [approval, expires]);
+  useEffect(() => {
+    if (!activeCart) return;
+    let closed = false;
+    const bus = new BroadcastChannel("twiggy-cart");
+    channel.current = bus;
+    async function sync() {
+      if (document.hidden || busy || closed) return;
+      try {
+        const c: Cart = await api("cart");
+        if (closed) return;
+        if (activeCart !== c.cart_id) return location.reload();
+        if (c.version > (revision ?? 0)) {
+          setApproval(undefined);
+          setChoiceTurn(undefined);
+          setMenu([]);
+          await refresh();
+        }
+      } catch (e) {
+        if (e instanceof Error && e.message === "unauthorized")
+          location.reload();
+      }
+    }
+    bus.onmessage = sync;
+    const timer = setInterval(sync, 15000);
+    window.addEventListener("focus", sync);
+    return () => {
+      closed = true;
+      bus.close();
+      channel.current = null;
+      clearInterval(timer);
+      window.removeEventListener("focus", sync);
+    };
+  }, [activeCart, revision, busy]);
   function append(m: Message) {
     setMessages((v) => [...v, m]);
   }
@@ -233,7 +363,9 @@ export default function Home() {
       api("orders"),
     ]);
     setAccount(p);
-    setCart(c);
+    setCart((old) =>
+      old && old.cart_id === c.cart_id && old.version > c.version ? old : c,
+    );
     setOrders(o.orders);
   }
   useEffect(() => {
@@ -251,16 +383,40 @@ export default function Home() {
   useEffect(() => {
     if (!current) return;
     const es = new EventSource("/api/orders/" + current + "/events");
-    es.addEventListener("order", (e) => {
-      const item: Order = JSON.parse(e.data);
+    let failures = 0,
+      last = 0,
+      closed = false;
+    let poll: ReturnType<typeof setInterval> | undefined;
+    function show(item: Order) {
+      const seq = item.history.at(-1)?.seq ?? 0;
+      if (closed || seq <= last) return;
+      last = seq;
       setOrders((old) => old.map((o) => (o.order_id === current ? item : o)));
       const text =
         item.restaurant_name + " · " + item.status.replaceAll("_", " ");
       setMessages((old) =>
         old.at(-1)?.text === text ? old : [...old, { text, trace: true }],
       );
+    }
+    es.addEventListener("order", (e) => {
+      failures = 0;
+      show(JSON.parse(e.data));
     });
-    return () => es.close();
+    es.onerror = () => {
+      if (++failures < 3 || poll) return;
+      es.close();
+      poll = setInterval(() => {
+        if (!document.hidden)
+          void api("orders/" + current)
+            .then(show)
+            .catch(() => {});
+      }, 5000);
+    };
+    return () => {
+      closed = true;
+      es.close();
+      clearInterval(poll);
+    };
   }, [current]);
   async function run(fn: () => Promise<void>) {
     if (busy) return;
@@ -312,6 +468,8 @@ export default function Home() {
   function send(message: string) {
     if (!message.trim() || busy) return;
     setText("");
+    const turn = crypto.randomUUID();
+    setChoiceTurn(undefined);
     append({ from: true, text: message });
     void run(async () => {
       setApproval(undefined);
@@ -321,13 +479,14 @@ export default function Home() {
         body: JSON.stringify({
           conversation_id: chat,
           message,
-          client_turn_id: crypto.randomUUID(),
+          client_turn_id: turn,
           preview_ref: approval,
         }),
       });
       if (!res.ok) throw Error((await res.json()).code);
       const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
-      let buf = "";
+      let buf = "",
+        complete = false;
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
@@ -342,23 +501,71 @@ export default function Home() {
               setChat(d.conversation_id);
               break;
             case "tool":
-              append({ trace: true, text: d.name.replaceAll("_", " ") });
+              append({
+                trace: true,
+                turn,
+                step: d.step,
+                pending: true,
+                text: d.name.replaceAll("_", " "),
+              });
+              break;
+            case "tool_end":
+              setMessages((old) =>
+                old.map((m) =>
+                  m.turn === turn && m.step === d.step
+                    ? {
+                        ...m,
+                        pending: false,
+                        failed: !d.ok,
+                        text: m.text + " · " + d.ms + " ms",
+                      }
+                    : m,
+                ),
+              );
               break;
             case "cart":
               setCart(d);
               break;
             case "choices":
-              append({ text: "Top matches", choices: d.items });
+              setChoiceTurn(turn);
+              append({
+                text: "Top matches",
+                choices: d.items,
+                servings: d.quantity,
+                turn,
+              });
               break;
             case "preview":
               setApproval(d.preview_ref);
-              append({ text: d.restaurant_name, preview: d });
+              setExpires(Date.parse(d.expires_at));
+              append({
+                text: d.usual
+                  ? "Your usual · " + d.restaurant_name
+                  : d.restaurant_name,
+                preview: d,
+              });
               break;
             case "second":
               setApproval(d.preview_ref);
               break;
+            case "delta":
             case "reply":
-              append({ text: d.message });
+              {
+                const final = event === "event: reply";
+                if (final) complete = true;
+                setMessages((old) => {
+                  const last = old.at(-1);
+                  const partial =
+                    last?.turn === turn && !last.trace && !last.choices;
+                  const next = {
+                    turn,
+                    text: final
+                      ? d.message
+                      : (partial ? last.text : "") + d.text,
+                  };
+                  return [...(partial ? old.slice(0, -1) : old), next];
+                });
+              }
               break;
             case "failure":
               throw Error("Connection lost. Check your order history.");
@@ -366,11 +573,17 @@ export default function Home() {
         }
       }
       await refresh();
+      channel.current?.postMessage("refresh");
+      if (!complete)
+        throw Error(
+          "Reply interrupted. Check your cart and recent orders before retrying.",
+        );
     });
   }
   function edit(d: Dish, n: number, add = false) {
     void run(async () => {
       setApproval(undefined);
+      setChoiceTurn(undefined);
       setCart(
         await api("cart/items", {
           action: add ? "add" : n ? "set" : "remove",
@@ -380,6 +593,7 @@ export default function Home() {
           idempotency_key: crypto.randomUUID(),
         }),
       );
+      channel.current?.postMessage("refresh");
     });
   }
   const form = (
@@ -491,7 +705,10 @@ export default function Home() {
         </div>
       </header>
       {settings ? (
-        <section className="auth">{form}</section>
+        <section className="auth settings">
+          {form}
+          <AccessTokens />
+        </section>
       ) : (
         <div className="workspace">
           <section className="chat">
@@ -519,7 +736,15 @@ export default function Home() {
                   key={i}
                   className={m.from ? "mine" : m.trace ? "trace" : "bubble"}
                 >
-                  {m.trace && <Check size={13} />} {m.text}
+                  {m.trace &&
+                    (m.pending ? (
+                      <Clock3 size={13} />
+                    ) : m.failed ? (
+                      "Stopped · "
+                    ) : (
+                      <Check size={13} />
+                    ))}{" "}
+                  {m.text}
                   {m.preview && (
                     <>
                       <Lines cart={m.preview.cart} />
@@ -533,9 +758,17 @@ export default function Home() {
                   {m.choices?.map((d) => (
                     <button
                       key={d.dish_id}
+                      disabled={busy || choiceTurn !== m.turn}
                       onClick={() => send("Add " + d.dish_id)}
                     >
-                      {d.name} · ₹{d.price} · {d.eta_minutes} min{" "}
+                      <span>
+                        {m.servings ?? 1} × {d.name} · ₹
+                        {d.price * (m.servings ?? 1)} · {d.eta_minutes} min
+                        <small>
+                          {d.dish_id} · Spice {d.spice_level}/5 ·{" "}
+                          {d.allergens.join(", ") || "No listed allergens"}
+                        </small>
+                      </span>
                       <Plus size={14} />
                     </button>
                   ))}
@@ -590,7 +823,7 @@ export default function Home() {
                 <b>{cart?.items.length}</b>
               </div>
               <small>
-                {account.diet} · ₹{cart?.budget} limit ·{" "}
+                {account.diet.toUpperCase()} · ₹{cart?.budget} limit ·{" "}
                 {account.allergens.join(", ") || "No exclusions"}
               </small>
               {cart?.items.length ? (

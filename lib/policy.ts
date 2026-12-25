@@ -119,7 +119,12 @@ const words = (s: string) =>
   norm(s)
     .split(/[^a-z0-9]+/)
     .filter(Boolean)
-    .map((t) => t.replace(/(biryani|dosa|roll|burger|pizza|cake)s$/, "$1"));
+    .map((t) =>
+      t.replace(
+        /(biryani|dosa|roll|burger|pizza|cake|idli|vada|paratha|prawn|samosa|salad|egg)s$/,
+        "$1",
+      ),
+    );
 export async function search(
   db: DB,
   p: Profile,
@@ -142,6 +147,8 @@ export async function search(
       const tokens = words([d.dish_id, r.restaurant_id, d.name].join(" "));
       return (
         (restaurant || r.is_open) &&
+        (!f.restaurant ||
+          [norm(r.name), norm(r.restaurant_id)].includes(norm(f.restaurant))) &&
         !issue(d, rules) &&
         d.price * (f.quantity ?? 1) <= rules.max_total! &&
         d.price >= (f.min_price ?? 0) &&
@@ -150,7 +157,7 @@ export async function search(
         r.rating >= (f.min_rating ?? 0) &&
         (!f.cuisine || norm(f.cuisine) === norm(r.cuisine)) &&
         (words(f.query || "").every((t) => tokens.includes(t)) ||
-          norm(f.query || "") === norm(r.name))
+          (!f.restaurant && norm(f.query || "") === norm(r.name)))
       );
     })
     .sort(

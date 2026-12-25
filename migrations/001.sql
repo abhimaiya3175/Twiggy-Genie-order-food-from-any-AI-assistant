@@ -29,3 +29,8 @@ create index if not exists chat_owner on chats(uid);
 create index if not exists turn_replay on turns(chat,created desc);
 create index if not exists preview_owner on previews(uid);
 create table if not exists spend_days(day date primary key, reserved numeric not null);
+alter table orders add column if not exists cart_revision integer;
+update orders o set cart_revision=p.revision from previews p where o.preview=p.id and o.cart_revision is null;
+alter table orders alter column cart_revision set not null;
+create unique index if not exists ordered_revision on orders(uid,cart_revision);
+alter table previews add column if not exists suggestion jsonb;
