@@ -24,8 +24,9 @@ test("mobile signup, edit cart through MCP, consent and pushed tracking", async 
   ).toBeVisible();
   await expect(page.getByText("Recent orders")).toHaveCount(0);
   await confirm.click();
-  await expect(page.locator("article b")).toHaveText("PLACED");
-  await expect(page.locator("article b")).toHaveText("ACCEPTED", {
+  const bar = page.getByLabel("Open cart and orders");
+  await expect(bar).toContainText("Placed");
+  await expect(bar).toContainText("Accepted", {
     timeout: 17000,
   });
   await page.getByTitle("Log out").click();
@@ -33,7 +34,8 @@ test("mobile signup, edit cart through MCP, consent and pushed tracking", async 
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill("only-test-123456");
   await page.getByRole("button", { name: "Log in", exact: true }).click();
-  await expect(page.getByText("Recent orders")).toBeVisible();
+  await page.getByRole("button", { name: "Orders", exact: true }).click();
+  await expect(page.locator(".scroll article")).toContainText("Mysore");
   expect(
     await page.evaluate(() => document.body.scrollWidth <= innerWidth),
   ).toBe(true);
@@ -75,9 +77,39 @@ test("desktop keeps serving counts and restrictions through suggestions and pers
   await page.getByLabel("Current password").fill(password);
   await page.getByRole("button", { name: "Create token" }).click();
   await expect(page.getByLabel(/Copy now/)).toBeVisible();
+  // Isolate clipboard reads and writes from the workstation.
+  await page.evaluate(() => {
+    let value = "";
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: async (s: string) => {
+          value = s;
+        },
+        readText: async () => value,
+      },
+    });
+  });
+  await page.getByRole("button", { name: "Copy token" }).click();
+  await expect(page.getByText("Copied", { exact: true })).toBeVisible();
+  expect(
+    await page.getByLabel(/Copy now/).evaluate(async (el) => {
+      const token = (el as HTMLInputElement).value;
+      const copied = (await navigator.clipboard.readText()) === token;
+      await navigator.clipboard.writeText("");
+      return (
+        copied &&
+        !JSON.stringify([localStorage, sessionStorage]).includes(token)
+      );
+    }),
+  ).toBe(true);
   await page.getByRole("button", { name: "Revoke" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Revoke" }).click();
+  await dialog.getByRole("button", { name: "Revoke token" }).click();
   await expect(page.getByRole("button", { name: "Revoke" })).toHaveCount(0);
-  await page.getByRole("button", { name: "Back to chat" }).click();
+  await page.getByRole("button", { name: "Genie chat" }).click();
   await page.setViewportSize({ width: 360, height: 800 });
   expect(
     await page.evaluate(() => document.body.scrollWidth <= innerWidth),

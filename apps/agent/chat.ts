@@ -117,18 +117,41 @@ export async function chat(actor: Actor, raw: unknown) {
         delegated.id,
       ]);
       const started = performance.now();
-      send("tool", { name, step: calls });
-      const result = await client.callTool(
-        { name, arguments: params },
-        { timeout: 8000, signal: deadline },
-      );
-      send("tool_end", {
-        name,
-        step: calls,
-        ok: !result.isError,
-        ms: Math.round(performance.now() - started),
-      });
+      // Summarize only counts and bounded actions. Never serialize tool arguments into activity.
+      const inputSummary =
+        "action" in params
+          ? (params.action ?? "add") + " item operation"
+          : name === "view_cart"
+            ? "No arguments"
+            : name === "search_restaurants"
+              ? Object.keys(params).length + " search fields"
+              : "Private parameters hidden";
+      send("tool", { name, step: calls, inputSummary });
+      const result = await client
+        .callTool(
+          { name, arguments: params },
+          { timeout: 8000, signal: deadline },
+        )
+        .catch((error: unknown) => {
+          send("tool_end", {
+            name,
+            step: calls,
+            ok: false,
+            ms: Math.round(performance.now() - started),
+            outputSummary: "No response",
+          });
+          throw error;
+        });
+      const finish = (ok: boolean, outputSummary: string) =>
+        send("tool_end", {
+          name,
+          step: calls,
+          ok,
+          ms: Math.round(performance.now() - started),
+          outputSummary,
+        });
       if (result.isError) {
+        finish(false, "Request declined");
         const first = (result.content as { text: string }[])[0];
         let data;
         try {
@@ -145,6 +168,18 @@ export async function chat(actor: Actor, raw: unknown) {
         throw new Failure(data.code || "TOOL_FAILED");
       }
       const parsed = outputs[name].parse(result.structuredContent) as Result<T>;
+      finish(
+        true,
+        "restaurants" in parsed
+          ? parsed.restaurants.length + " restaurants"
+          : "dishes" in parsed
+            ? parsed.dishes.length + " menu items"
+            : "cart" in parsed
+              ? parsed.cart.items.length + " lines reviewed"
+              : "status" in parsed
+                ? parsed.status.replaceAll("_", " ").toLowerCase()
+                : parsed.items.length + " cart lines",
+      );
       if (name === "view_cart" || name === "add_to_cart") {
         const c = parsed as Result<"view_cart">;
         version = c.version;
@@ -171,10 +206,8 @@ export async function chat(actor: Actor, raw: unknown) {
     const processTurn = async () => {
       const s = normalizeRequest(x.message),
         pending = state.pending;
-      if (
-        /\b(haan|nahi|teekha|bina|dikhao|ke andar|do plate)\b/i.test(x.message)
-      )
-        state.hinglish = true;
+      state.hinglish =
+        /\b(haan|nahi|teekha|bina|dikhao|ke andar|do plate)\b/i.test(x.message);
       const cancelling = state.cancel;
       delete state.cancel;
       if (approved.test(s)) {
@@ -198,7 +231,7 @@ export async function chat(actor: Actor, raw: unknown) {
         delete state.choices;
         delete state.constraints;
         send("order", order);
-        return "Order placed! Follow its progress below.";
+        return "Order placed! Track it in Orders.";
       }
       if (pending) {
         await pool.query(
@@ -381,7 +414,13 @@ export async function chat(actor: Actor, raw: unknown) {
         state.constraints = queryRules;
         state.servings = f.quantity;
         state.choiceVersion = c.version;
-        send("choices", { items: state.choices, quantity: f.quantity });
+        send("choices", {
+          items: state.choices,
+          quantity: f.quantity,
+          restaurants: Object.fromEntries(
+            result.restaurants.map((r) => [r.restaurant_id, r.name]),
+          ),
+        });
         return meal
           ? `${meal.name} ideas for this time in India. Which one would you like?`
           : "Which one would you like?";

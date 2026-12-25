@@ -9,3 +9,5 @@ next-env.d.ts
 .vercel
 
 .neon*
+.vscode/
+frontend_ux_audit.md

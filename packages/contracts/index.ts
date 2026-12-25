@@ -139,13 +139,21 @@ export const dishSchema = z.object({
 });
 export type Dish = z.infer<typeof dishSchema>;
 const items = z.array(
-    z.object({ dish: dishSchema, quantity, line_total: int }),
+    z.object({
+      dish: dishSchema,
+      quantity,
+      line_total: int,
+      min_spice: spice.optional(),
+      max_spice: spice.optional(),
+    }),
   ),
   currency = z.literal("INR");
 const cart = z.object({
   cart_id: id,
   version: int,
   restaurant_id: rid.nullable(),
+  restaurant_name: str.optional(),
+  constraints: rules.optional(),
   items,
   total: z.int().nonnegative(),
   currency,

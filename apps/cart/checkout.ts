@@ -95,7 +95,13 @@ async function cart(db: DB, u: User) {
     const l = u.lines[d.dish_id],
       error = issue(d, merge(rules, l));
     if (error) problems.add(error);
-    return { dish: d, quantity: l.quantity, line_total: l.quantity * d.price };
+    return {
+      dish: d,
+      quantity: l.quantity,
+      line_total: l.quantity * d.price,
+      min_spice: l.min_spice,
+      max_spice: l.max_spice,
+    };
   });
   const total = items.reduce((n, i) => n + i.line_total, 0);
   if (total > rules.max_total!) problems.add("BUDGET_EXCEEDED");
@@ -104,6 +110,15 @@ async function cart(db: DB, u: User) {
     name: rows[0]?.r.name,
     cart: outputs.view_cart.parse({
       cart_id: u.cart_id,
+      restaurant_name: rows[0]?.r.name,
+      constraints: {
+        ...u.rules,
+        max_total: u.rules.max_total === 100000 ? undefined : u.rules.max_total,
+        max_eta_minutes:
+          (u.rules.max_eta_minutes ?? Infinity) > 240
+            ? undefined
+            : u.rules.max_eta_minutes,
+      },
       version: u.revision,
       items,
       total,

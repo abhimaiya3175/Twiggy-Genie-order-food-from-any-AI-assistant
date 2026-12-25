@@ -1,0 +1,640 @@
+"use client";
+import { useEffect, useState, useRef, useCallback } from "react";
+import {
+  LogOut,
+  MapPin,
+  Sparkles,
+  Compass,
+  ReceiptText,
+  Settings2,
+  ShoppingBag,
+  ChevronRight,
+  Clock3,
+  X,
+  ChevronUp,
+} from "lucide-react";
+import {
+  Brand,
+  Dialog,
+  Problem,
+  api,
+  problem,
+  explain,
+  active,
+  money,
+  quantity,
+  statuses,
+  type Cart,
+  type Account,
+  type Order,
+  type Preview,
+  type Turn,
+  type Edit,
+  type Send,
+} from "./common";
+import { Chat } from "./chat";
+import { Welcome, Settings } from "./profile";
+import { CartPanel, OrderCard, Orders } from "./checkout";
+import { Explore } from "./menu";
+import {
+  type History,
+  apply,
+  fresh,
+  streamTurn,
+  restore,
+} from "./conversation";
+const views = [
+  ["Genie chat", Sparkles],
+  ["Explore", Compass],
+  ["Orders", ReceiptText],
+  ["Settings", Settings2],
+] as const;
+type View = (typeof views)[number][0];
+const recent = () => api<{ orders: Order[] }>("orders?limit=25");
+function thread(id: string, value?: string | null) {
+  try {
+    const key = "twiggy-thread:" + id;
+    if (value === null) sessionStorage.removeItem(key);
+    else if (value) sessionStorage.setItem(key, value);
+    else return sessionStorage.getItem(key) ?? undefined;
+  } catch {
+    /* In private browsing, continue in memory. */
+  }
+}
+function Watch({
+  id,
+  update,
+  pollOnly,
+}: {
+  id: string;
+  update: (order: Order) => void;
+  pollOnly: boolean;
+}) {
+  useEffect(() => {
+    let failures = 0,
+      closed = false;
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const poll = () => {
+      if (!document.hidden)
+        void api<Order>("orders/" + id)
+          .then((o) => {
+            if (!closed) update(o);
+          })
+          .catch(() => {});
+    };
+    const source = pollOnly
+      ? null
+      : new EventSource("/api/orders/" + id + "/events");
+    if (source) {
+      source.addEventListener("order", (e) => {
+        failures = 0;
+        if (!closed) update(JSON.parse(e.data));
+      });
+      source.onerror = () => {
+        if (++failures < 3 || timer) return;
+        source.close();
+        poll();
+        timer = setInterval(poll, 5000);
+      };
+    } else timer = setInterval(poll, 5000);
+    window.addEventListener("online", poll);
+    return () => {
+      closed = true;
+      source?.close();
+      clearInterval(timer);
+      window.removeEventListener("online", poll);
+    };
+  }, [id, update, pollOnly]);
+  return null;
+}
+
+export default function Workspace({ hasSession }: { hasSession: boolean }) {
+  const [checked, setChecked] = useState(!hasSession),
+    [account, setAccount] = useState<Account>(),
+    [cart, setCart] = useState<Cart>(),
+    [orders, setOrders] = useState<Order[]>([]);
+  const [view, setView] = useState<View>("Genie chat"),
+    [drawer, setDrawer] = useState(false),
+    [error, setError] = useState(""),
+    [busy, setBusy] = useState(false),
+    [streaming, setStreaming] = useState(false);
+  const [chat, setChat] = useState<string>(),
+    [turns, setTurns] = useState<Turn[]>([]),
+    [preview, setPreview] = useState<Preview>(),
+    [choice, setChoice] = useState<string>(),
+    [restored, setRestored] = useState(false),
+    [jump, setJump] = useState(0);
+  const [cancel, setCancel] = useState<Order>(),
+    [logout, setLogout] = useState(false);
+  const channel = useRef<BroadcastChannel | null>(null),
+    locked = useRef(false);
+  const cartId = cart?.cart_id,
+    version = cart?.version;
+  const pending = orders.filter(active);
+  const updateOrder = useCallback((o: Order) => {
+    setOrders((old) => {
+      const before = old.find((x) => x.order_id === o.order_id);
+      if (
+        before &&
+        (!active(before) || before.history.length >= o.history.length)
+      )
+        return old;
+      return [o, ...old.filter((x) => x.order_id !== o.order_id)].sort((a, b) =>
+        b.placed_at.localeCompare(a.placed_at),
+      );
+    });
+  }, []);
+  function invalidate() {
+    setPreview(undefined);
+    setChoice(undefined);
+  }
+  function open(next: View) {
+    setDrawer(false);
+    setView(next);
+    setError("");
+  }
+  function newChat() {
+    invalidate();
+    setChat(undefined);
+    setTurns([]);
+    setRestored(false);
+    setError("");
+    if (cartId) thread(cartId, null);
+  }
+  async function boot(signal?: AbortSignal) {
+    const profile = await api<Account>("profile", undefined, "GET", signal);
+    const [c, o] = await Promise.all([api<Cart>("cart"), recent()]);
+    if (signal?.aborted) return;
+    const id = thread(c.cart_id);
+    if (id) {
+      try {
+        const history = await api<History>(
+          "chat/" + encodeURIComponent(id),
+          undefined,
+          "GET",
+          signal,
+        );
+        if (signal?.aborted) return;
+        const saved = restore(history),
+          last = saved.at(-1);
+        setChat(id);
+        setTurns(saved);
+        setRestored(true);
+        if (
+          last?.complete &&
+          last.preview?.cart.version === c.version &&
+          Date.parse(last.preview.expires_at) > Date.now()
+        )
+          setPreview(last.preview);
+        if (last?.choices && last.cart?.version === c.version)
+          setChoice(last.id);
+      } catch (e) {
+        if (signal?.aborted) return;
+        if (e instanceof Problem && e.code === "NOT_FOUND")
+          thread(c.cart_id, null);
+        else setError("Couldn’t restore Genie’s replies. Reload to try again.");
+      }
+    }
+    setAccount(profile);
+    setCart(c);
+    setOrders(o.orders);
+  }
+  useEffect(() => {
+    if (!hasSession) return;
+    const ctrl = new AbortController();
+    void Promise.resolve()
+      .then(() => boot(ctrl.signal))
+      .catch((e) => {
+        if (
+          !ctrl.signal.aborted &&
+          (!(e instanceof Problem) || e.code !== "UNAUTHORIZED")
+        )
+          setError(problem(e));
+      })
+      .finally(() => {
+        if (!ctrl.signal.aborted) setChecked(true);
+      });
+    return () => ctrl.abort();
+  }, [hasSession]);
+  useEffect(() => {
+    if (!preview) return;
+    const timer = setTimeout(
+      () => {
+        setPreview(undefined);
+        setError(explain("EXPIRED"));
+      },
+      Math.max(0, Date.parse(preview.expires_at) - Date.now()),
+    );
+    return () => clearTimeout(timer);
+  }, [preview]);
+  useEffect(() => {
+    if (!cartId) return;
+    const bus =
+      typeof BroadcastChannel !== "undefined"
+        ? new BroadcastChannel("twiggy-cart")
+        : null;
+    channel.current = bus;
+    let closed = false;
+    async function sync(force = false) {
+      if (closed || locked.current || (!force && document.hidden)) return;
+      try {
+        const c = await api<Cart>("cart");
+        if (closed || locked.current) return;
+        if (c.cart_id !== cartId) return location.reload();
+        if (force || c.version !== (version ?? 0)) {
+          const [profile, o] = await Promise.all([
+            api<Account>("profile"),
+            recent(),
+          ]);
+          if (closed || locked.current) return;
+          invalidate();
+          setCart(c);
+          setAccount(profile);
+          setOrders(o.orders);
+        } else setCart(c);
+      } catch (e) {
+        if (!closed && e instanceof Problem && e.code === "UNAUTHORIZED")
+          location.reload();
+      }
+    }
+    if (bus) bus.onmessage = () => void sync(true);
+    const focus = () => void sync();
+    const timer = setInterval(focus, 15000);
+    window.addEventListener("focus", focus);
+    window.addEventListener("online", focus);
+    return () => {
+      closed = true;
+      bus?.close();
+      channel.current = null;
+      clearInterval(timer);
+      window.removeEventListener("focus", focus);
+      window.removeEventListener("online", focus);
+    };
+  }, [cartId, version]);
+  async function run(task: () => Promise<void>) {
+    if (locked.current) return;
+    locked.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      await task();
+    } catch (e) {
+      setError(problem(e));
+      if (cartId) {
+        invalidate();
+        await Promise.allSettled([
+          api<Cart>("cart").then((c) => {
+            if (c.cart_id === cartId) setCart(c);
+            else location.reload();
+          }),
+          recent().then((o) => setOrders(o.orders)),
+        ]);
+      }
+    } finally {
+      locked.current = false;
+      setBusy(false);
+    }
+  }
+  function save(data: FormData, login: boolean) {
+    const f = Object.fromEntries(data);
+    void run(async () => {
+      const profile = {
+        city: f.city,
+        diet: f.diet,
+        budget: +f.budget,
+        lat: +f.lat,
+        lng: +f.lng,
+        address: f.address,
+        allergens: data.getAll("allergens"),
+        remember_usual: !!f.remember_usual,
+      };
+      if (account) {
+        const p = await api<Account>(
+          "profile",
+          { ...profile, expected_version: account.version },
+          "PATCH",
+        );
+        invalidate();
+        setAccount(p);
+        channel.current?.postMessage("refresh");
+        setCart(await api<Cart>("cart"));
+        open("Genie chat");
+      } else {
+        await api(login ? "auth/login" : "auth/signup", {
+          email: f.email,
+          password: f.password,
+          ...(login ? {} : { profile }),
+        });
+        await boot();
+      }
+    });
+  }
+  const send: Send = (message, label) => {
+    if (!message.trim() || !cartId || locked.current) return;
+    open("Genie chat");
+    const id = crypto.randomUUID();
+    let turn = fresh(id, label ?? message);
+    const incoming = turn;
+    setTurns((old) => [...old, incoming]);
+    void run(async () => {
+      invalidate();
+      setStreaming(true);
+      try {
+        await streamTurn(
+          {
+            conversation_id: chat,
+            client_turn_id: id,
+            message,
+            preview_ref: preview?.preview_ref,
+          },
+          (e) => {
+            if (e.name === "conversation") {
+              setChat(e.data.conversation_id);
+              thread(cartId, e.data.conversation_id);
+            }
+            if (e.name === "cart") setCart(e.data);
+            if (e.name === "order") updateOrder(e.data);
+            turn = apply(turn, e, preview);
+            const next = turn;
+            setTurns((old) => old.map((t) => (t.id === id ? next : t)));
+          },
+        );
+        if (!turn.complete) throw new Problem("STREAM_INTERRUPTED");
+        if (turn.preview) {
+          setPreview(turn.preview);
+          if (!turn.preview.usual) setCart(turn.preview.cart);
+        }
+        if (turn.choices) setChoice(id);
+        const placed =
+          turn.order &&
+          turn.tools.some((t) => t.name === "place_order" && t.ok);
+        if (placed || turn.notice === "STALE_CART")
+          setCart(await api<Cart>("cart"));
+        if (
+          placed ||
+          turn.preview ||
+          turn.order ||
+          (turn.cart && turn.cart.version !== version)
+        )
+          channel.current?.postMessage("refresh");
+      } catch (e) {
+        if (e instanceof Problem) throw e;
+        throw new Problem("STREAM_INTERRUPTED");
+      } finally {
+        setStreaming(false);
+      }
+    });
+  };
+  const edit: Edit = (dish, n, add = false) =>
+    void run(async () => {
+      invalidate();
+      const c = await api<Cart>("cart/items", {
+        action: add ? "add" : n ? "set" : "remove",
+        dish_id: dish.dish_id,
+        quantity: n || undefined,
+        expected_version: version,
+        idempotency_key: crypto.randomUUID(),
+      });
+      setCart(c);
+      channel.current?.postMessage("refresh");
+    });
+  if (!checked)
+    return (
+      <main className="loading">
+        <Brand />
+      </main>
+    );
+  if (!account || !cart)
+    return (
+      <Welcome
+        busy={busy}
+        save={save}
+        error={error}
+        reset={() => setError("")}
+      />
+    );
+  const submitCancel = () =>
+    void run(async () => {
+      if (!cancel) return;
+      setCancel(undefined);
+      const o = await api<Order>("orders/" + cancel.order_id + "/cancel", {
+        idempotency_key: crypto.randomUUID(),
+      });
+      updateOrder(o);
+      if (o.status === "CANCELLED") {
+        const id = crypto.randomUUID();
+        setTurns((old) => [
+          ...old,
+          {
+            ...fresh(id),
+            system: true,
+            reply: "Order cancelled · " + o.restaurant_name,
+          },
+        ]);
+        channel.current?.postMessage("refresh");
+      }
+    });
+  const signOut = () =>
+    void run(async () => {
+      setLogout(false);
+      await api("auth/logout", {});
+      thread(cart.cart_id, null);
+      channel.current?.postMessage("logout");
+      location.reload();
+    });
+  const actions = { cancel: setCancel, busy };
+  const panel = (
+    <>
+      <CartPanel
+        cart={cart}
+        edit={edit}
+        busy={busy}
+        send={send}
+        preview={preview}
+        review={() => {
+          open("Genie chat");
+          setJump((j) => j + 1);
+        }}
+        settings={() => open("Settings")}
+        explore={() => open("Explore")}
+      />
+      {!!pending.length && (view !== "Orders" || drawer) && (
+        <section className="stack live">
+          <h2>
+            <Clock3 />
+            Active orders
+          </h2>
+          {pending.map((o) => (
+            <OrderCard key={o.order_id} order={o} {...actions} />
+          ))}
+        </section>
+      )}
+    </>
+  );
+  // The cleared cart is empty immediately after checkout. Keep the order total visible.
+  const count = quantity(cart);
+  const barSource = count ? cart : (preview?.cart ?? pending[0] ?? cart);
+  const countShown = barSource.items.reduce((n, i) => n + i.quantity, 0);
+  const notice = error && (
+    <div className="alert row" role="alert">
+      {error}
+      <button
+        aria-label="Dismiss"
+        className="icon quiet"
+        onClick={() => setError("")}
+      >
+        <X />
+      </button>
+    </div>
+  );
+  return (
+    <main className="workspace">
+      {pending.map((o, i) => (
+        <Watch
+          id={o.order_id}
+          key={o.order_id}
+          update={updateOrder}
+          pollOnly={i >= 3}
+        />
+      ))}
+      <header>
+        <div className="head-inner">
+          <Brand />
+          <nav aria-label="Main">
+            {views.map(([name, Icon]) => (
+              <button
+                key={name}
+                aria-current={name === view ? "page" : undefined}
+                onClick={() => open(name)}
+              >
+                <Icon />
+                {name}
+              </button>
+            ))}
+          </nav>
+          <button className="city" onClick={() => open("Settings")}>
+            <MapPin />
+            {account.city}
+            <ChevronRight />
+          </button>
+          <button
+            title="Log out"
+            aria-label="Log out"
+            className="quiet icon"
+            disabled={busy}
+            onClick={() => (count ? setLogout(true) : signOut())}
+          >
+            <LogOut />
+          </button>
+        </div>
+      </header>
+      <div className="layout">
+        <div className="primary-view">
+          {!drawer && notice}
+          <div className="chat-slot" hidden={view !== "Genie chat"}>
+            <Chat
+              orders={orders}
+              account={account}
+              turns={turns}
+              preview={preview}
+              choice={choice}
+              busy={busy}
+              streaming={streaming}
+              send={send}
+              start={newChat}
+              settings={() => open("Settings")}
+              restored={restored}
+              jump={jump}
+            />
+          </div>
+          {view !== "Genie chat" && (
+            <div className="scroll" key={view}>
+              {view === "Explore" ? (
+                <Explore
+                  cart={cart}
+                  edit={edit}
+                  busy={busy}
+                  city={account.city}
+                />
+              ) : view === "Orders" ? (
+                <Orders orders={orders} {...actions} />
+              ) : (
+                <Settings busy={busy} profile={account} save={save} />
+              )}
+            </div>
+          )}
+        </div>
+        <aside aria-label="Cart and orders" className="stack">
+          {panel}
+        </aside>
+      </div>
+      {(count > 0 ||
+        pending.length > 0 ||
+        preview ||
+        cart.constraints?.max_total) && (
+        <button
+          className="mobile-bar"
+          aria-label="Open cart and orders"
+          onClick={() => setDrawer(true)}
+        >
+          {barSource === pending[0] ? <Clock3 /> : <ShoppingBag />}
+          <span>
+            {countShown} {countShown === 1 ? "item" : "items"} ·{" "}
+            <span className="price">{money(barSource.total)}</span>
+          </span>
+          <span>
+            {preview?.second
+              ? "Second approval"
+              : preview
+                ? "Confirm in chat"
+                : pending.length
+                  ? statuses[pending[0].status]
+                  : "View cart"}
+          </span>
+          <ChevronUp />
+        </button>
+      )}
+      {drawer && (
+        <Dialog title="Cart and orders" sheet close={() => setDrawer(false)}>
+          <div className="row">
+            <h2>Cart and orders</h2>
+            <button
+              className="icon"
+              aria-label="Close cart"
+              onClick={() => setDrawer(false)}
+            >
+              <X />
+            </button>
+          </div>
+          {notice}
+          {panel}
+        </Dialog>
+      )}
+      {cancel && (
+        <Dialog title="Cancel order?" close={() => setCancel(undefined)}>
+          <h2>Cancel order?</h2>
+          <p>
+            Cancel your {money(cancel.total)} order from{" "}
+            {cancel.restaurant_name}? This can’t be undone.
+          </p>
+          <div className="actions">
+            <button onClick={() => setCancel(undefined)}>Keep order</button>
+            <button className="danger" disabled={busy} onClick={submitCancel}>
+              Yes, cancel order
+            </button>
+          </div>
+        </Dialog>
+      )}
+      {logout && (
+        <Dialog title="Log out?" close={() => setLogout(false)}>
+          <h2>Log out?</h2>
+          <p>Your cart will be here when you log back in.</p>
+          <div className="actions">
+            <button onClick={() => setLogout(false)}>Stay</button>
+            <button onClick={signOut}>Log out</button>
+          </div>
+        </Dialog>
+      )}
+    </main>
+  );
+}

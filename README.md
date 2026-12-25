@@ -1,6 +1,6 @@
 # Twiggy Genie
 
-Order simulated meals in six Indian cities through a web assistant or an MCP client. The Next.js 16 and React 19 frontend calls a NestJS and Fastify gateway. The browser, Genie and external assistants share one PostgreSQL checkout. No payments, real deliveries or restaurant contact.
+Order simulated meals in six Indian cities through a web assistant or an MCP client. The Next.js 16 and React 19 frontend provides four workspace views (**Genie chat**, **Explore**, **Orders**, and **Settings**, with a responsive cart/orders drawer on narrow screens) and calls a NestJS and Fastify gateway. The browser, Genie and external assistants share one PostgreSQL checkout. No payments, real deliveries or restaurant contact.
 
 See [Connect a remote assistant](#connect-a-remote-assistant) for a test token and the eight tools. The included evaluation uses a local production build. A hosted URL and a live model run are pending.
 
@@ -96,7 +96,14 @@ pnpm test:e2e
 pnpm eval:live --base-url http://127.0.0.1:3000 --all
 ```
 
-`pnpm test` includes the unit, integration, contract and direct control suites. `pnpm eval:controls` runs just the controls. They include all nine closed venues, all eight injected descriptions, independent high-value approval flows, memory, cancellation and both SDK protocols. Tests create synthetic records. Run against a disposable database only. The CI workflow starts its own server. See the [Actions history](https://github.com/abhimaiya3175/Twiggy-Genie-order-food-from-any-AI-assistant/actions) for results.
+`pnpm test` includes the unit, integration, contract, recovery and direct control suites. `pnpm eval:controls` runs just the controls. `pnpm test:e2e` runs both `tests/browser.spec.ts` and `tests/redesign.spec.ts` (responsive layout across 360–1440 px, refresh-safe preview approval, Explore restaurant/menu browsing, drawer editing, keyboard navigation and cross-tab invalidation). They include all nine closed venues, all eight injected descriptions, independent high-value approval flows, memory, cancellation and both SDK protocols. Tests create synthetic records. Run against a disposable database only. The CI workflow starts its own server. See the [Actions history](https://github.com/abhimaiya3175/Twiggy-Genie-order-food-from-any-AI-assistant/actions) for results.
+
+### Web workspace
+
+- **Genie chat:** Multiline composer (`Enter` to send, `Shift+Enter` for newline), per-turn Hinglish detection, collapsible tool-activity summaries (keeping raw tool arguments hidden), Indian-formatted totals, explicit `Confirm order` / `Confirm again` approval cards and `sessionStorage`-scoped thread resumption (`twiggy-thread:<cart_id>`).
+- **Explore:** Browse open restaurants in your city, filter by price per dish and spice level, and open one restaurant menu at a time.
+- **Orders:** Live order progress tracking via SSE (with polling fallback) and explicit inline cancellation before preparation.
+- **Settings:** Edit profile preferences, delivery pin, budget, allergens, usual-order memory, and personal MCP bearer tokens (password-reauthenticated create/revoke).
 
 ### Measured sample results
 
