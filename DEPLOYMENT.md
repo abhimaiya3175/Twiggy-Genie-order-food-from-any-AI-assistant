@@ -7,13 +7,13 @@ Use separate Vercel, Railway, Neon, Redis, RabbitMQ and model quota settings for
 | Component | Dashboard setup | Repository configuration |
 | --- | --- | --- |
 | Web | Vercel Hobby, GitHub, root `apps/web` | [Next.js routing and Singapore region](apps/web/vercel.json) |
-| API and workers | Railway Trial or Hobby, one service for each role below | [Railway Singapore](railway.json) |
+| API and workers | Railway with gateway, agent and core | [Railway Singapore](railway.json) |
 | Broker | Railway private service named `rabbitmq` | [RabbitMQ deployment](ops/rabbitmq/railway.json) |
 | Database | Neon Free, AWS Asia Pacific 1, Singapore, `aws-ap-southeast-1` | PostgreSQL with pgvector |
 | Cache and rate limits | Upstash Redis Free, Singapore primary, `ap-southeast-1` | Authenticated TLS connection |
 | Genie | Google AI Studio | `gemini-3.5-flash-lite` |
 
-The configuration files apply to connected projects. Create resources and select plans in each provider dashboard. Check [Railway limits](https://docs.railway.com/pricing/plans) and spending controls for eight continuously running services and a volume. Verify that your account permits outbound access to the hosted dependencies.
+The configuration files apply to connected projects. Create resources and select plans in each provider dashboard. Check [Railway limits](https://docs.railway.com/pricing/plans) and spending controls for four continuously running services and a broker volume. Verify that your account permits outbound access to the hosted dependencies.
 
 ## Neon
 
@@ -34,17 +34,41 @@ The preview launcher starts loopback servers using the pooled preview URL. It se
 
 ## Railway
 
-Connect the repository at its root. Create seven services named exactly as in the table, using the same revision and config path `/railway.json`. The root Dockerfile serves every role. The config sets one replica per service in [Singapore](https://docs.railway.com/deployments/regions) and checks `/ready`. Set `PORT=8080` on each service. Publish only the gateway on HTTPS and target port 8080. Use [the environment template](ops/railway.env.example) for private service origins and select variables by role. Keep the broker on its own configuration below. The image binds to `::`. Keep internal HTTP on an isolated private network or supply HTTPS origins. Request signing authenticates the body and destination but does not encrypt traffic.
+Use four services in one Railway environment. Keep the existing private `rabbitmq` service and volume. Create three application services from the same revision with the repository root as build context, config path `/railway.json`, and no workspace-specific start override. The root Dockerfile runs `node --import tsx apps/service.ts`. It binds on `::` and Railway checks `/ready` at `PORT=8080`. Select only these services if the repository import offers additional workspaces.
+
+| Service | SERVICE | Private address | Exposure |
+| --- | --- | --- | --- |
+| @twiggy/core | core | twiggycore.railway.internal | Private health on 8080 and signed RPC on 8081–8084 |
+| @twiggy/agent | agent | twiggyagent.railway.internal | Private on 8080 |
+| @twiggy/gateway | gateway | twiggygateway.railway.internal | HTTPS domain targeting 8080 |
+| rabbitmq | Leave unset | rabbitmq.railway.internal | Private AMQPS on 5671 |
+
+1. Verify the private DNS names in Networking. In [the template](ops/railway.env.example), copy the common block plus exactly one service block per application. Replace placeholders and adjust DNS names if necessary. Protect the private network. Request signing authenticates the body and destination without encrypting traffic.
+2. Create the six NOLOGIN groups listed in [ops/grants.sql](ops/grants.sql) and apply that script as owner after migration. Use two non-owner logins with inherited memberships and pooled Neon URLs with `sslmode=verify-full`. Give the agent login only `twiggy_agent`. The core process shares one pool and needs the combined grants of its five roles. For example, after creating an unprivileged login named `twiggy_core_login`, run the following as the database administrator.
+
+```sql
+GRANT twiggy_identity, twiggy_catalogue, twiggy_cart, twiggy_order, twiggy_worker
+TO twiggy_core_login;
+```
+
+3. Deploy the broker, core, agent and gateway in that order. Avoid running an old worker alongside core during cutover. Core starts identity on 8081, catalogue on 8082, cart on 8083 and order on 8084. The worker runs in process. Order and worker use the local cart over signed HTTP at `http://127.0.0.1:8083`. Remove any old `CART_URL` override on core unless deliberately routing elsewhere. Gateway needs the private cart URL from the template.
+4. Check core's private `GET /ready`. It returns 503 and a list of failed roles until the four HTTP services pass their checks and the worker has completed a sweep, subscribed and run the outbox relay. Check broker TLS, database grants, catalogue seed counts and Redis if readiness fails. Verify the public gateway at `/api/health` and complete the Vercel setup below.
+
+For a standalone deployment of each role, use the individual settings table below and a separate restricted login per database role. Point the gateway and other callers to each service's own private hostname and port.
 
 ### Recover a deployment that exits with `Error: Set SERVICE`
 
-Open each application service in Railway, choose **Variables**, and set `SERVICE` to the bare role from the first column below. For example, `@twiggy/cart` needs `SERVICE=cart`. Apply the changes and redeploy. Leave this variable off the broker. Never share one role across the project.
+Open each application service in Railway, choose **Variables**, and set `SERVICE` to the bare service name. For example, `@twiggy/core` needs `SERVICE=core`. Apply the changes and redeploy. Leave this variable off the broker. Never share one role across the project.
 
 The updated server also recognizes bare roles and `@twiggy/<role>` names through [Railway's service name](https://docs.railway.com/variables/reference). It rejects a conflicting role. Custom names still need an explicit role. If you keep automatically imported names, check each private domain under Networking and adjust the internal URLs in the template to match. For [workspace imports](https://docs.railway.com/deployments/monorepo), keep the repository root available to each service and include shared code in the watch paths.
 
-Set APP_ENV to preview or production, APP_ORIGIN to the canonical HTTPS frontend origin without a trailing slash, and SERVICE_SECRET to the same random value of at least 32 characters on all seven application services. Generate independent RATE_HASH_SECRET and CRON_SECRET values of similar length. Supply Redis over rediss with authentication and RabbitMQ over amqps. Keep every credential in the platform secret store.
+### Configure the frontend origin
 
-Before starting, create NOLOGIN roles twiggy_identity, twiggy_catalogue, twiggy_cart, twiggy_order, twiggy_agent and twiggy_worker in the target branch. Apply [ops/grants.sql](ops/grants.sql) as owner after migration. Grant each group to a distinct unprivileged login with no other memberships. Use its pooled DATABASE_URL with sslmode=verify-full for every role except gateway. Never give the runtime the schema owner's password. Run the preview smoke and chat tests under the service logins before promotion.
+Set `APP_ORIGIN` to the same stable Vercel frontend URL on gateway, agent and core. Standalone identity and order services need it too. Include `https://` and omit the trailing slash, path and query. Use the frontend domain users open in their browsers. On older revisions that require this variable on all services, share it with cart, catalogue and worker too. Redeploy affected services after changing variables.
+
+Set APP_ENV to preview or production and SERVICE_SECRET to the same random value of at least 32 characters on all application services. Generate independent RATE_HASH_SECRET and CRON_SECRET values of similar length. Supply Redis over rediss with authentication and RabbitMQ over amqps. Keep every credential in the platform secret store.
+
+The following table lists individual roles. Core uses the union of identity, catalogue, cart, order and worker settings with the loopback cart default described above. Never give the runtime the schema owner's password. Enable evaluation tokens only in an isolated grading environment.
 
 | SERVICE | Additional settings |
 | --- | --- |
@@ -63,11 +87,11 @@ Run `pnpm check:env` with one service's exported variables, including `SERVICE` 
 1. Use the same repository root and set the broker's config path to `/ops/rabbitmq/railway.json`. Attach a persistent volume at `/var/lib/rabbitmq`. Keep public networking disabled.
 2. Set `RABBITMQ_DEFAULT_USER` to a non-guest account and `RABBITMQ_DEFAULT_PASS` to a long random URL-safe secret before the first boot. On an existing volume, rotate credentials through RabbitMQ and update the worker.
 3. Supply three multiline PEM variables for [RabbitMQ TLS](https://www.rabbitmq.com/docs/ssl). Use `RABBITMQ_CA_PEM` for the CA certificate, `RABBITMQ_CERT_PEM` for the server certificate with DNS SAN `rabbitmq.railway.internal`, and `RABBITMQ_KEY_PEM` for the matching server key. Keep the CA signing key offline.
-4. Use the two worker reference variables in [the template](ops/railway.env.example). The worker authenticates over AMQPS on port 5671 and verifies the server against the CA. Keep the server key exclusive to the broker.
+4. Set the two broker reference variables on core or the standalone worker using [the template](ops/railway.env.example). The worker authenticates over AMQPS on port 5671 and verifies the server against the CA. Keep the server key exclusive to the broker.
 
 ### Upstash and Google AI Studio
 
-Copy the [Upstash Redis TCP connection](https://upstash.com/docs/redis/howto/connect-client) into `REDIS_URL` on the four roles listed above. Use `rediss://default:<encoded-password>@<host>:<port>`. The REST endpoint and REST token are incompatible with the Redis client.
+Copy the [Upstash Redis TCP connection](https://upstash.com/docs/redis/howto/connect-client) into `REDIS_URL` on core, gateway and agent. In a split deployment, identity and catalogue need this setting in place of core. Use `rediss://default:<encoded-password>@<host>:<port>`. The REST endpoint and REST token are incompatible with the Redis client.
 
 Put the Google AI Studio key on the agent only. Use [Gemini 3.5 Flash-Lite](https://ai.google.dev/gemini-api/docs/models/gemini-3.5-flash-lite) and the matching JSON rate card in the template. In a dashboard value field paste just the JSON object without the shell quotes. The estimates use [standard pricing](https://ai.google.dev/gemini-api/docs/pricing) in USD per million tokens. Set a positive daily dollar budget and call limit. Update the rates when the model or pricing changes.
 
@@ -77,7 +101,7 @@ Use the same Redis instance and rate hash secret within one environment. Set a r
 
 ## Vercel and promotion
 
-Connect the [GitHub repository to Vercel](https://vercel.com/docs/git) and select `main` as the production branch for automatic deployments. Set the root directory to `apps/web` and enable files outside that directory so packages/contracts and the workspace lockfile are included. Use Node 24, pnpm and the package build command. Set GATEWAY_PUBLIC_URL to the public HTTPS gateway origin at build time. Give the frontend no database, broker or model credentials. Match APP_ORIGIN to the stable web alias. Verify the public grading routes can be reached without a platform login.
+Connect the [GitHub repository to Vercel](https://vercel.com/docs/git) and select `main` as the production branch for automatic deployments. Set the root directory to `apps/web` and enable files outside that directory so packages/contracts and the workspace lockfile are included. Use Node 24, pnpm and the package build command. In Railway, open the gateway's Settings → Networking → Public Networking and copy or generate a public domain targeting the gateway's PORT (8080 in this setup). In Vercel Project Settings → Environment Variables, set `GATEWAY_PUBLIC_URL` for the deployment environment to the full HTTPS gateway origin. Enter just the URL in the value field, with no quotes, variable name, or `/api` suffix. Save and redeploy. A bare generated `.up.railway.app` hostname is also accepted by the updated rewrite configuration. Give the frontend no database, broker or model credentials. Match APP_ORIGIN to the stable web alias. Verify the public grading routes can be reached without a platform login.
 
 ```sh
 export BASE_URL=https://your-preview.example
@@ -88,4 +112,4 @@ pnpm eval:live --base-url "$BASE_URL" --all --require-model
 pnpm eval:report
 ```
 
-Supply the agent's MODEL_PRICING_JSON to the evaluation process. Archive each run before starting another. Check streaming chat, cookie login, two-stage approval above ₹2,000, visibility across accounts, cancellation and reconnecting to order events from a browser. Verify the worker records delivery after a restart. Promote one revision at a time, repeating the owner jobs, service rollout and tests against isolated production resources. For rollback, restore compatible images and aliases together. Restore to a new database branch from the backup if the old writer is incompatible. Verify before switching traffic. Hosted rollback and production load testing are still pending.
+For grading in an isolated preview, set `EVAL_TOKEN_ENABLED=true` on core before running the smoke and evaluation commands. Supply the agent's MODEL_PRICING_JSON to the evaluation process. Archive each run before starting another. Check streaming chat, cookie login, two-stage approval above ₹2,000, visibility across accounts, cancellation and reconnecting to order events from a browser. Verify the worker records delivery after a restart. Promote one revision at a time, repeating the owner jobs, service rollout and tests against isolated production resources. For rollback, restore compatible images and aliases together. Restore to a new database branch from the backup if the old writer is incompatible. Verify before switching traffic. Hosted rollback and production load testing are still pending.

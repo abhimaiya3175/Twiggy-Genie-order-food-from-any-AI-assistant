@@ -127,6 +127,8 @@ importers:
 
   apps/catalogue: {}
 
+  apps/core: {}
+
   apps/gateway: {}
 
   apps/identity: {}

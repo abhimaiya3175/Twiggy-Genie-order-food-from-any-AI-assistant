@@ -165,14 +165,15 @@ export async function consume(
 export async function subscribe(
   ch: ConfirmChannel,
   apply: (e: Event) => Promise<unknown>,
+  cancelled?: () => void,
 ) {
   return ch.consume(
     queue,
     (msg) => {
-      if (msg)
-        void consume(ch, msg, apply).catch(() =>
-          console.error("simulator.disconnected"),
-        );
+      if (!msg) return cancelled?.();
+      void consume(ch, msg, apply).catch(() =>
+        console.error("simulator.disconnected"),
+      );
     },
     { noAck: false },
   );
@@ -180,17 +181,19 @@ export async function subscribe(
 export function startWorker() {
   const url = process.env.RABBITMQ_URL;
   if (!url) throw Error("Missing RABBITMQ_URL");
-  let running = false,
+  let running: Promise<void> | undefined,
+    healthy = false,
     stopped = false,
     connection: Awaited<ReturnType<typeof connect>> | undefined,
     channel: ConfirmChannel | undefined;
   async function tick() {
-    if (running || stopped) return;
-    running = true;
     try {
-      await rpcData("cart", { action: "sweep" }).catch(() =>
-        console.error("sweep.unavailable"),
-      );
+      let swept = true;
+      await rpcData("cart", { action: "sweep" }).catch(() => {
+        swept = false;
+        console.error("sweep.unavailable");
+      });
+      if (stopped) return;
       if (!channel) {
         const conn = await connect(url!, {
           timeout: 4000,
@@ -210,26 +213,41 @@ export function startWorker() {
           void conn.close().catch(() => {});
         });
         await topology(ch);
-        await subscribe(ch, (e) =>
-          rpcData("cart", { action: "simulate", args: e }),
+        await subscribe(
+          ch,
+          (e) => rpcData("cart", { action: "simulate", args: e }),
+          () => {
+            void ch.close().catch(() => {});
+          },
         );
         channel = ch;
       }
+      if (stopped) return;
       const publisher = channel;
       await relay((e) => confirmed(publisher, e));
+      healthy = swept;
     } catch {
+      healthy = false;
       console.error("relay.unavailable");
       await connection?.close().catch(() => {});
       channel = undefined;
-    } finally {
-      running = false;
     }
   }
-  const timer = setInterval(tick, 2500);
-  void tick();
-  return async () => {
-    stopped = true;
-    clearInterval(timer);
-    await connection?.close().catch(() => {});
+  function run() {
+    if (!stopped && !running)
+      running = tick().finally(() => {
+        running = undefined;
+      });
+  }
+  const timer = setInterval(run, 2500);
+  run();
+  return {
+    ready: () => healthy && !!channel && !stopped,
+    async stop() {
+      stopped = true;
+      clearInterval(timer);
+      await running;
+      await connection?.close().catch(() => {});
+    },
   };
 }

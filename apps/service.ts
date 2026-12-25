@@ -5,11 +5,14 @@ import {
   FastifyAdapter,
   type NestFastifyApplication,
 } from "@nestjs/platform-fastify";
-import type { FastifyRequest, FastifyReply } from "fastify";
+import fastify, { type FastifyRequest, type FastifyReply } from "fastify";
 import { Readable } from "node:stream";
 import { context, log } from "../packages/observability";
 import {
   roles,
+  coreHttpRoles,
+  corePorts,
+  coreRoles,
   serviceRole,
   hosted,
   validate,
@@ -87,8 +90,7 @@ async function dispatch(role: Role, p: Packet, signal: AbortSignal) {
   if (role === "order") return order(req, p.trace, p.actor);
   throw new Failure("SCOPE", 403);
 }
-async function serve(role: Role, port: number) {
-  validate(role);
+async function serve(role: Role, port: number, address: string) {
   @Controller()
   class Transport {
     @All("*")
@@ -181,35 +183,139 @@ async function serve(role: Role, port: number) {
   );
   const app = await NestFactory.create<NestFastifyApplication>(App, adapter, {
     bodyParser: false,
+    abortOnError: false,
     logger: ["error"],
   });
-  await app.listen(
-    port,
-    process.env.BIND_ADDRESS || (hosted ? "::" : "127.0.0.1"),
-  );
-  return app;
+  try {
+    await app.listen(port, address);
+    return app;
+  } catch (error) {
+    await app.close().catch(() => {});
+    throw error;
+  }
 }
-const role = serviceRole();
-if (!role) process.env.SERVICE_SECRET ||= crypto.randomUUID();
-const active = role
-  ? [role]
-  : [
-      ...domains,
-      "gateway" as const,
-      ...(process.env.RABBITMQ_URL ? ["worker" as const] : []),
-    ];
-const servers = await Promise.all(
-  active.map((r) =>
-    serve(r, role ? Number(process.env.PORT || ports(r)) : ports(r)),
-  ),
-);
-const stopWorker = active.includes("worker") ? startWorker() : undefined;
-console.log("Ready", active.join(", "));
-async function close() {
-  await stopWorker?.();
-  await Promise.all(servers.map((s) => s.close()));
-  cache()?.disconnect();
-  await pool.end();
+
+export async function startServices() {
+  const mode = serviceRole();
+  const bundled = mode === "core";
+  const address =
+    process.env.BIND_ADDRESS || (bundled || hosted ? "::" : "127.0.0.1");
+  const active: Role[] = bundled
+    ? [...coreHttpRoles]
+    : mode
+      ? [mode]
+      : [
+          ...domains,
+          "gateway",
+          ...(process.env.RABBITMQ_URL ? ["worker" as const] : []),
+        ];
+
+  // Validate the entire deployment before opening even the first listener.
+  if (mode) validate(mode);
+  else {
+    process.env.SERVICE_SECRET ||= crypto.randomUUID();
+    for (const role of active) validate(role);
+  }
+
+  const servers = new Map<Role, NestFastifyApplication>();
+  let worker: ReturnType<typeof startWorker> | undefined;
+  const health = bundled ? fastify() : undefined;
+  let closing: Promise<void> | undefined;
+  async function shutdown() {
+    // Keep cart available until the worker finishes its current signed RPC.
+    const background = await Promise.allSettled([
+      health?.close(),
+      worker?.stop(),
+    ]);
+    const listeners = await Promise.allSettled(
+      [...servers.values()].map((s) => s.close()),
+    );
+    cache()?.disconnect();
+    await pool.end();
+    if ([...background, ...listeners].some((r) => r.status === "rejected"))
+      throw Error("One or more services failed to close");
+  }
+  const close = () => (closing ??= shutdown());
+
+  let stage = "initialization";
+  try {
+    for (const role of active) {
+      const port = bundled
+        ? corePorts[role as keyof typeof corePorts]
+        : mode
+          ? Number(process.env.PORT || ports(role))
+          : ports(role);
+      stage = role + " on port " + port;
+      servers.set(role, await serve(role, port, address));
+    }
+    if (bundled || active.includes("worker")) {
+      stage = "worker";
+      worker = startWorker();
+    }
+    if (health) {
+      const port = Number(process.env.PORT || 8080);
+      stage = "core readiness on port " + port;
+      health.get("/ready", async (_, reply) => {
+        const checks = await Promise.all(
+          coreRoles.map(async (role) => {
+            if (role === "worker") return worker?.ready() ?? false;
+            if (!servers.get(role)?.getHttpServer().listening) return false;
+            return ready(role).then(
+              () => true,
+              () => false,
+            );
+          }),
+        );
+        const failed = coreRoles.filter((_, i) => !checks[i]);
+        if (failed.length)
+          return reply.code(503).send({ ready: false, failed });
+        return { ready: true };
+      });
+      await health.listen({ port, host: address });
+    }
+    if (bundled)
+      console.log(
+        "Listening for core readiness and RPC:",
+        coreRoles.join(", "),
+      );
+    else console.log("Ready", active.join(", "));
+    return { close };
+  } catch (error) {
+    await close().catch(() => console.error("Startup cleanup failed"));
+    const reason = error instanceof Error ? error.message : "unknown error";
+    throw Error("Failed to start " + stage + ": " + reason);
+  }
 }
-process.once("SIGTERM", close);
-process.once("SIGINT", close);
+
+if (import.meta.main) {
+  const startup = startServices();
+  let stopping = false;
+  async function stop() {
+    if (stopping) return;
+    stopping = true;
+    const deadline = setTimeout(() => {
+      console.error("Shutdown timed out");
+      process.exit(1);
+    }, 25000);
+    deadline.unref();
+    try {
+      await (await startup).close();
+    } catch {
+      console.error("Service shutdown failed");
+      process.exitCode = 1;
+    } finally {
+      clearTimeout(deadline);
+    }
+  }
+  process.once("SIGTERM", stop);
+  process.once("SIGINT", stop);
+  try {
+    await startup;
+  } catch (error) {
+    console.error(
+      "Backend startup failed:",
+      error instanceof Error ? error.message : "unknown error",
+    );
+    process.exitCode = 1;
+  }
+}

@@ -10,14 +10,28 @@ export const roles = [
   "worker",
 ] as const;
 export type Role = (typeof roles)[number];
+// Deployment modes are separate from the RPC audiences and legacy port order.
+const services = [...roles, "core"] as const;
+export type Service = (typeof services)[number];
+export const corePorts = {
+  identity: 8081,
+  catalogue: 8082,
+  cart: 8083,
+  order: 8084,
+} as const;
+export const coreHttpRoles = Object.keys(
+  corePorts,
+) as (keyof typeof corePorts)[];
+export const coreRoles = [...coreHttpRoles, "worker"] as const;
+const localCart = "http://127.0.0.1:" + corePorts.cart;
 export const hosted = ["production", "preview"].includes(
   process.env.APP_ENV || "",
 );
 // Railway may name imported workspaces "@twiggy/cart" or simply "cart".
-export function serviceRole(): Role | undefined {
+export function serviceRole(): Service | undefined {
   const { SERVICE, RAILWAY_SERVICE_NAME, npm_package_name } = process.env;
   const match = (name?: string) =>
-    roles.find((r) => name === r || name === "@twiggy/" + r);
+    services.find((r) => name === r || name === "@twiggy/" + r);
   const fromRailway = match(RAILWAY_SERVICE_NAME);
   const fromWorkspace = npm_package_name?.startsWith("@twiggy/")
     ? match(npm_package_name)
@@ -26,8 +40,8 @@ export function serviceRole(): Role | undefined {
   if (RAILWAY_SERVICE_NAME && !hosted)
     throw Error("Set APP_ENV to preview or production on Railway");
   if (!selected && !hosted) return;
-  const role = roles.find((r) => r === selected);
-  if (!role) throw Error("Set SERVICE to one of " + roles.join(", "));
+  const role = services.find((r) => r === selected);
+  if (!role) throw Error("Set SERVICE to one of " + services.join(", "));
   if (
     (fromRailway && fromRailway !== role) ||
     (fromWorkspace && fromWorkspace !== role)
@@ -47,8 +61,15 @@ function urlSetting(key: string, value = process.env[key]) {
     throw Error("Missing or invalid " + key);
   }
 }
-export function endpoint(role: Role) {
+export function endpoint(role: Role, mode?: Service) {
   const configured = process.env[role.toUpperCase() + "_URL"];
+  // Only the bundled order and worker can reach cart over loopback in hosted mode.
+  if (
+    role === "cart" &&
+    (mode ?? serviceRole()) === "core" &&
+    (!configured || configured === localCart)
+  )
+    return localCart;
   if (hosted && !configured)
     throw Error("Missing " + role.toUpperCase() + "_URL");
   const url = urlSetting(
@@ -69,8 +90,14 @@ export function endpoint(role: Role) {
     throw Error("Invalid service origin");
   return url.origin;
 }
-export function validate(role: Role) {
-  z.enum(roles).parse(role);
+export function validate(service: Service) {
+  z.enum(services).parse(service);
+  if (service === "core") {
+    for (const role of coreRoles) validateRole(role, service);
+  } else validateRole(service, service);
+}
+
+function validateRole(role: Role, mode: Service) {
   requireSecret("SERVICE_SECRET");
   if (!hosted) {
     z.enum(["test", "development"]).parse(process.env.APP_ENV);
@@ -80,14 +107,24 @@ export function validate(role: Role) {
     requireSecret("RATE_HASH_SECRET");
   if (role === "identity") requireSecret("CRON_SECRET");
   if (role === "gateway")
-    for (const downstream of roles.slice(1, 6)) endpoint(downstream);
+    for (const downstream of roles.slice(1, 6)) endpoint(downstream, mode);
   if (role === "agent") endpoint("gateway");
-  if (role === "order" || role === "worker") endpoint("cart");
-  const origin = urlSetting("APP_ORIGIN");
-  if (origin.protocol !== "https:" || origin.origin !== process.env.APP_ORIGIN)
-    throw Error(
-      "APP_ORIGIN must be the HTTPS web origin without a trailing slash",
-    );
+  if (role === "order" || role === "worker") endpoint("cart", mode);
+  // Only these handlers check browser origins via trusted() or issue cookies.
+  if (["gateway", "identity", "agent", "order"].includes(role)) {
+    const value = process.env.APP_ORIGIN;
+    if (
+      !value ||
+      !URL.canParse(value) ||
+      !value.startsWith("https://") ||
+      new URL(value).origin !== value
+    )
+      throw Error(
+        "Set APP_ORIGIN on " +
+          role +
+          " to the HTTPS frontend origin without a path or trailing slash.",
+      );
+  }
   if (role !== "gateway") {
     const db = urlSetting("DATABASE_URL");
     if (
