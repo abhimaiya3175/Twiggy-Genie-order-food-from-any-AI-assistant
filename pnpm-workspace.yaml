@@ -1,4 +1,8 @@
+packages:
+  - 'apps/*'
+  - 'packages/*'
 allowBuilds:
+  '@modelcontextprotocol/inspector': false
   esbuild: true
   sharp: true
   unrs-resolver: true

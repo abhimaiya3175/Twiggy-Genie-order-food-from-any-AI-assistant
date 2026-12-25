@@ -317,7 +317,7 @@ const report = {
   host: base.host,
   commit: execSync("git rev-parse HEAD").toString().trim(),
   dirty: !!execSync(
-    "git status --porcelain -- app lib migrations scripts package.json pnpm-lock.yaml next.config.ts",
+    "git status --porcelain -- apps packages lib migrations scripts package.json pnpm-lock.yaml",
   ).length,
   dataset: createHash("sha256")
     .update(readFileSync("scripts/manifest", "utf8").replaceAll("\r", ""))

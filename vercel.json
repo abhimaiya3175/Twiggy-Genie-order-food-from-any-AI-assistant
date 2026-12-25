@@ -1,5 +1,6 @@
 {
   "framework": "nextjs",
-  "regions": ["sin1"],
-  "crons": [{ "path": "/api/cron/cleanup", "schedule": "17 3 * * *" }]
+  "buildCommand": "pnpm build",
+  "outputDirectory": "apps/web/.next",
+  "regions": ["sin1"]
 }

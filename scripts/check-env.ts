@@ -1,7 +1,8 @@
 import { existsSync } from "node:fs";
 import assert from "node:assert/strict";
 import { z } from "zod";
-if (existsSync(".env")) process.loadEnvFile(".env");
+const file = existsSync(".env.twiggy-test") ? ".env.twiggy-test" : ".env";
+if (!process.env.DATABASE_URL && existsSync(file)) process.loadEnvFile(file);
 const env = process.env;
 assert.equal(process.versions.node.split(".")[0], "24");
 assert(

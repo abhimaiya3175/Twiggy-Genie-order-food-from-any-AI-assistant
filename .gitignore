@@ -7,3 +7,5 @@ playwright-report
 *.tsbuildinfo
 next-env.d.ts
 .vercel
+
+.neon*

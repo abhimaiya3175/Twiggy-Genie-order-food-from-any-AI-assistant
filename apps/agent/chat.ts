@@ -1,0 +1,470 @@
+import {
+  Client,
+  StreamableHTTPClientTransport,
+} from "@modelcontextprotocol/client";
+import { orchestrate } from "./graph";
+import { endpoint } from "../../packages/config";
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+import { mint, type Actor } from "../../lib/auth";
+import { permission, fingerprint } from "../../lib/commerce";
+import { stream } from "../../lib/http";
+import { check, tx, pool, Failure } from "../../lib/db";
+import {
+  inputs,
+  outputs,
+  norm,
+  rules,
+  type Result,
+  type Tool,
+  type Dish,
+  type Rules,
+} from "../../lib/schema";
+import {
+  constraints,
+  plan,
+  quantity,
+  normalizeRequest,
+  mealNow,
+} from "./planner";
+const input = z.strictObject({
+  message: z.string().trim().min(1).max(2000),
+  client_turn_id: z.uuid(),
+  conversation_id: z.uuid().optional(),
+  preview_ref: z.uuid().optional(),
+});
+type State = {
+  pending?: { id: string; ref: string; challenge?: string; total: number };
+  order?: string;
+  choices?: Dish[];
+  servings?: number;
+  choiceVersion?: number;
+  cancel?: string;
+  hinglish?: boolean;
+  constraints?: Rules;
+};
+type Event = { name: string; data: object };
+const approved = /^(yes|confirm|haan|yes please|place order)[.!]*$/;
+export async function chat(actor: Actor, raw: unknown) {
+  const x = input.parse(raw),
+    uid = actor.uid,
+    id = x.conversation_id || randomUUID(),
+    turn = x.client_turn_id;
+  const work = await tx(async (db) => {
+    await db.query("select id from checkout.users where id=$1 for update", [
+      uid,
+    ]);
+    const prev = (
+      await db.query("select * from agent.turns where uid=$1 and id=$2", [
+        uid,
+        turn,
+      ])
+    ).rows[0];
+    if (prev) {
+      check(prev.digest === fingerprint(x), "KEY_CONFLICT");
+      check(prev.events, "TURN_BUSY");
+      return { replay: prev.events as Event[] };
+    }
+    if (!x.conversation_id)
+      await db.query("insert into agent.chats(id,uid) values($1,$2)", [
+        id,
+        uid,
+      ]);
+    const row = (
+      await db.query(
+        "select *,lease>now() busy from agent.chats where uid=$1 and id=$2 for update",
+        [uid, id],
+      )
+    ).rows[0];
+    check(row, "NOT_FOUND", 404);
+    check(!row.busy, "TURN_BUSY");
+    const delegated = await mint(db, uid, "delegate", actor.id, id);
+    await db.query(
+      "update agent.chats set lease=now()+interval '60 seconds', active=$2 where id=$1",
+      [id, delegated.id],
+    );
+    await db.query(
+      "insert into agent.turns(uid,id,chat,digest) values($1,$2,$3,$4)",
+      [uid, turn, id, fingerprint(x)],
+    );
+    return { delegated, state: row.state as State };
+  });
+  return stream(async (emit) => {
+    if (work.replay) {
+      for (const e of work.replay) emit(e.name, e.data);
+      return;
+    }
+    const { state, delegated } = work;
+    const events: Event[] = [];
+    const send = (name: string, data: object) => {
+      events.push({ name, data });
+      emit(name, data);
+    };
+    send("conversation", { conversation_id: id });
+    const client = new Client({ name: "genie", version: "1.0.0" });
+    const deadline = AbortSignal.timeout(45000);
+    let calls = 0,
+      version = 0;
+    let selectedIds: string[] = [];
+    const call = async <T extends Tool>(
+      name: T,
+      args: z.input<(typeof inputs)[T]>,
+    ): Promise<Result<T>> => {
+      check(++calls <= 6 && !deadline.aborted, "LIMIT");
+      const params = inputs[name].parse(args);
+      await pool.query("update identity.tokens set permit=$1 where id=$2", [
+        permission(name, params),
+        delegated.id,
+      ]);
+      const started = performance.now();
+      send("tool", { name, step: calls });
+      const result = await client.callTool(
+        { name, arguments: params },
+        { timeout: 8000, signal: deadline },
+      );
+      send("tool_end", {
+        name,
+        step: calls,
+        ok: !result.isError,
+        ms: Math.round(performance.now() - started),
+      });
+      if (result.isError) {
+        const first = (result.content as { text: string }[])[0];
+        let data;
+        try {
+          data = JSON.parse(first.text);
+        } catch {
+          throw new Failure("TOOL_FAILED");
+        }
+        if (data.code === "SECOND_CONFIRMATION_REQUIRED" && state.pending) {
+          state.pending.challenge = data.challenge_id;
+          state.pending.ref = randomUUID();
+          send("second", { preview_ref: state.pending.ref, total: data.total });
+          throw new Failure("SECOND_CONFIRMATION_REQUIRED");
+        }
+        throw new Failure(data.code || "TOOL_FAILED");
+      }
+      const parsed = outputs[name].parse(result.structuredContent) as Result<T>;
+      if (name === "view_cart" || name === "add_to_cart") {
+        const c = parsed as Result<"view_cart">;
+        version = c.version;
+        selectedIds = c.items.map((i) => i.dish.dish_id);
+        send("cart", parsed);
+      }
+      return parsed;
+    };
+    const preview = async (version: number, extra?: Rules, usual?: true) => {
+      const { confirmation_id, ...p } = await call("preview_order", {
+        expected_version: version,
+        idempotency_key: turn + ":preview",
+        constraints: extra,
+        usual,
+      });
+      state.pending = {
+        ref: randomUUID(),
+        id: confirmation_id,
+        total: p.total,
+      };
+      send("preview", { ...p, preview_ref: state.pending.ref, usual: !!usual });
+      return `${usual ? "Your usual at" : "Review"} ${p.restaurant_name} · ₹${p.total} · ${p.eta_minutes} min.${p.requires_second_confirmation ? " Two approvals required." : ""} ${state.hinglish ? "Simulated order karein? Haan / Nahi" : "Place this simulated order?"}`;
+    };
+    const processTurn = async () => {
+      const s = normalizeRequest(x.message),
+        pending = state.pending;
+      if (
+        /\b(haan|nahi|teekha|bina|dikhao|ke andar|do plate)\b/i.test(x.message)
+      )
+        state.hinglish = true;
+      const cancelling = state.cancel;
+      delete state.cancel;
+      if (approved.test(s)) {
+        if (cancelling && !x.preview_ref) {
+          const order = await call("cancel_order", {
+            order_id: cancelling,
+            idempotency_key: turn,
+          });
+          send("order", order);
+          return "Your order was cancelled.";
+        }
+        if (!pending || x.preview_ref !== pending.ref)
+          return "Please request a fresh preview before confirming.";
+        const order = await call("place_order", {
+          confirmation_id: pending.id,
+          challenge_id: pending.challenge,
+          idempotency_key: turn,
+        });
+        state.order = order.order_id;
+        delete state.pending;
+        delete state.choices;
+        delete state.constraints;
+        send("order", order);
+        return "Order placed! Follow its progress below.";
+      }
+      if (pending) {
+        await pool.query(
+          "update checkout.previews set void=true where uid=$1 and id=$2 and source=$3 and not used",
+          [uid, pending.id, id],
+        );
+        delete state.pending;
+      }
+      if (/^(no|stop|never mind|cancel)[.!]*$/.test(s))
+        return "I stopped checkout. Your cart is still editable.";
+      const tracking = s.match(
+        /^(track|status|cancel)(?: my)?(?: order)?(?: ([a-f0-9-]{36}))?[.!]*$/,
+      );
+      if (tracking) {
+        const order_id = tracking[2] || state.order;
+        if (!order_id) return "Which order? Choose it in your order history.";
+        const o = await call("track_order", { order_id });
+        send("order", o);
+        if (tracking[1] === "cancel" && o.cancellable) {
+          state.cancel = o.order_id;
+          return `Cancel your ₹${o.total} order from ${o.restaurant_name}? Reply yes to cancel.`;
+        }
+        return "Order status: " + o.status.replaceAll("_", " ");
+      }
+      const c = await call("view_cart", {});
+      const write = {
+        expected_version: c.version,
+        idempotency_key: turn + ":edit",
+      };
+      if (/^(show |view |my )?(my )?cart$/.test(s))
+        return c.total
+          ? "Your cart totals ₹" + c.total + "."
+          : "Your cart is empty.";
+      const selection = s.match(/^add (d\d{4})$/)?.[1];
+      const selected = state.choices?.find(
+        (d) => norm(d.dish_id) === selection,
+      );
+      const saved = {
+        quantity: state.servings,
+        constraints: state.constraints,
+        version: state.choiceVersion,
+      };
+      delete state.choices;
+      delete state.servings;
+      delete state.constraints;
+      delete state.choiceVersion;
+      if (s === "clear cart") {
+        await call("add_to_cart", { ...write, action: "clear" });
+        delete state.choices;
+        delete state.constraints;
+        return "Cart cleared.";
+      }
+      if (/^(preview( order| cart)?|checkout)$/.test(s))
+        return preview(c.version);
+      let hard: Rules;
+      try {
+        hard = rules.parse(constraints(s));
+      } catch {
+        return "I couldn’t safely interpret the restrictions. Can you specify listed allergens, diet, whole rupees and minutes?";
+      }
+      const edit = async (params: z.input<typeof inputs.add_to_cart>) => {
+        const updated = await call("add_to_cart", {
+          ...write,
+          constraints: hard,
+          ...params,
+        });
+        delete state.choices;
+        delete state.constraints;
+        return updated.items.length
+          ? preview(updated.version)
+          : "Cart is empty.";
+      };
+      if (/\b(?:swap|replace)\b/.test(s) && !/less spicy/.test(s))
+        return "Which dish should I replace, and should I look for a milder option?";
+      if (/\b(make (it|that)|swap|replace|remove|less spicy)\b/.test(s)) {
+        const target = c.items.filter(
+          (i) =>
+            norm(i.dish.name)
+              .split(" ")
+              .some((t) => t.length > 2 && s.includes(t)) ||
+            s.includes(norm(i.dish.dish_id)),
+        );
+        const line =
+          target.length === 1
+            ? target[0]
+            : !target.length && c.items.length === 1
+              ? c.items[0]
+              : null;
+        if (
+          !line ||
+          (/^(swap|replace|remove) /.test(s) &&
+            !target.length &&
+            !/^(swap|replace|remove) (it|that|this|the dish)\b/.test(s))
+        )
+          return "Which dish should I change?";
+        const dish_id = line.dish.dish_id;
+        if (s.startsWith("remove"))
+          return edit({ action: "remove", dish_id, constraints: undefined });
+        if (/less spicy/.test(s)) {
+          if (!line.dish.spice_level)
+            return "This is already at the lowest spice level. Would you like another dish?";
+          hard.max_spice = line.dish.spice_level - 1;
+          const menu = await call("get_menu", {
+            restaurant_id: line.dish.restaurant_id,
+            filters: { ...hard, quantity: line.quantity },
+          });
+          const next = menu.dishes.find(
+            (d) =>
+              c.total - line.line_total + d.price * line.quantity <= c.budget,
+          );
+          if (!next)
+            return "No milder option fits this cart. Keep your current dish?";
+          return edit({
+            action: "replace",
+            dish_id,
+            replacement_dish_id: next.dish_id,
+          });
+        }
+        const n = quantity(s);
+        if (!n) return "How many servings would you like?";
+        return edit({ action: "set", dish_id, quantity: n });
+      }
+      if (/\busual\b/.test(s)) {
+        if (c.items.length)
+          return "Your cart already has food. Clear it before requesting your usual?";
+        return preview(c.version, hard, true);
+      }
+      if (selected) {
+        if (saved.version !== c.version)
+          return "Your cart or profile changed. Would you like fresh suggestions?";
+        return edit({
+          dish_id: selected.dish_id,
+          quantity: saved.quantity,
+          constraints: saved.constraints,
+        });
+      }
+      const proposal = await plan(x.message, hard, (data) =>
+        send("usage", data),
+      );
+      if (!proposal) return "What dish or cuisine are you in the mood for?";
+      const f = proposal.filters;
+      const queryRules = rules.parse(
+        Object.fromEntries(Object.entries(f).filter(([k]) => k in rules.shape)),
+      );
+      if (c.restaurant_id && !f.restaurant) f.restaurant = c.restaurant_id;
+      const result = await call("search_restaurants", f);
+      const choices = result.restaurants
+        .flatMap((r) => r.matches)
+        .filter(
+          (d) =>
+            c.total + d.price * (f.quantity ?? 1) <=
+            Math.min(c.budget, f.max_total ?? c.budget),
+        );
+      if (!choices.length)
+        return `I can’t find an eligible match${f.restaurant ? " at " + f.restaurant : " in your city"}${f.query ? " for " + f.query : ""} within ₹${Math.min(c.budget, f.max_total ?? c.budget)} and your restrictions.${(f.quantity ?? 1) > 5 ? " Totals over ₹2,000 need two approvals." : ""} Would you like another dish?`;
+      const d =
+        choices.find(
+          (d) =>
+            !s.includes("light") ||
+            !result.restaurants.some(
+              (r) =>
+                r.restaurant_id === d.restaurant_id && r.cuisine === "Desserts",
+            ),
+        ) ?? choices[0];
+      if (proposal.browse) {
+        const meal =
+          !f.query &&
+          !f.cuisine &&
+          !f.restaurant &&
+          !/breakfast|lunch|dinner|snack/.test(s)
+            ? mealNow()
+            : undefined;
+        if (meal)
+          choices.sort(
+            (a, b) =>
+              b.rating - a.rating ||
+              Number(meal.match.test(b.name)) - Number(meal.match.test(a.name)),
+          );
+        state.choices = choices.slice(0, 3);
+        state.constraints = queryRules;
+        state.servings = f.quantity;
+        state.choiceVersion = c.version;
+        send("choices", { items: state.choices, quantity: f.quantity });
+        return meal
+          ? `${meal.name} ideas for this time in India. Which one would you like?`
+          : "Which one would you like?";
+      }
+      return edit({
+        dish_id: d.dish_id,
+        quantity: f.quantity,
+        constraints: queryRules,
+      });
+    };
+    let message;
+    try {
+      const host = endpoint("gateway");
+      const headers = { Authorization: "Bearer " + delegated.token };
+      await client.connect(
+        new StreamableHTTPClientTransport(new URL("/mcp", host), {
+          requestInit: { headers, redirect: "error" },
+          fetch: (url, init) =>
+            fetch(url, { ...init, redirect: "error", signal: deadline }),
+        }),
+      );
+      const available = await client.listTools();
+      check(
+        Object.keys(inputs).every((t) =>
+          available.tools.some((v) => v.name === t && v.outputSchema),
+        ),
+        "DISCOVERY",
+      );
+      const s = normalizeRequest(x.message);
+      const approve = approved.test(s) && !!state.pending;
+      if (approve && state.pending?.ref !== x.preview_ref)
+        message = "Please request a fresh preview before confirming.";
+      else
+        message = await orchestrate(
+          {
+            uid,
+            conversation: id,
+            turn,
+            approve,
+            ref: x.preview_ref,
+            intent: /^(track|status)/.test(s) ? "track" : "request",
+          },
+          processTurn,
+          () => ({
+            ref: state.pending?.ref ?? null,
+            second: !!state.pending?.challenge,
+            version,
+            selected: state.choices?.map((d) => d.dish_id) ?? selectedIds,
+            rules: state.constraints ?? {},
+          }),
+        );
+    } catch (e) {
+      const code = e instanceof Failure ? e.code : "TOOL_FAILED";
+      send("notice", { code });
+      message =
+        code === "MEMORY_DISABLED" || code === "NO_ELIGIBLE_USUAL"
+          ? "I need memory enabled and a past delivery that fits your preferences. What would you like instead?"
+          : code === "SECOND_CONFIRMATION_REQUIRED"
+            ? `₹${state.pending?.total} is over ₹2,000. Confirm this total a second time?`
+            : `I stopped (${code.replaceAll("_", " ").toLowerCase()}). Check the cart and orders before retrying.`;
+    } finally {
+      await client.close().catch(() => {});
+    }
+    const chunks = message.match(/.{1,38}(?:\s|$)|\S+\s*/gu) ?? [message];
+    for (const text of chunks) events.push({ name: "delta", data: { text } });
+    events.push({ name: "reply", data: { message } });
+    await tx(async (db) => {
+      check(
+        (
+          await db.query(
+            "update agent.chats set state=$1,lease=null,active=null where id=$2 and active=$3",
+            [state, id, delegated.id],
+          )
+        ).rowCount,
+        "TURN_EXPIRED",
+      );
+      await db.query(
+        "update agent.turns set events=$1 where uid=$2 and id=$3",
+        [JSON.stringify(events), uid, turn],
+      );
+      await db.query("delete from identity.tokens where id=$1", [delegated.id]);
+    });
+    for (const text of chunks) emit("delta", { text });
+    emit("reply", { message });
+  });
+}

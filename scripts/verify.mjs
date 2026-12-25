@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { setTimeout as pause } from "node:timers/promises";
 import assert from "node:assert/strict";
 
-if (existsSync(".env")) process.loadEnvFile(".env");
+import { start } from "./local.mjs";
 const url = "http://127.0.0.1:3000";
 assert.equal(process.env.APP_ENV, "test");
 assert.equal(process.env.APP_ORIGIN, url);
@@ -17,7 +17,7 @@ assert(
   !process.env.GOOGLE_GENERATIVE_AI_API_KEY,
   "Use the separate eval:live command for real model requests",
 );
-assert(existsSync(".next/BUILD_ID"), "Run pnpm build first");
+assert(existsSync("apps/web/.next/BUILD_ID"), "Run pnpm build first");
 const health = () =>
   fetch(url + "/api/health", {
     redirect: "error",
@@ -27,16 +27,17 @@ assert(
   !(await health().catch(() => null)),
   "Stop the server on port 3000 before running verification",
 );
-const server = spawn(
-  process.execPath,
-  ["node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1"],
-  { stdio: "inherit" },
-);
+const servers = start();
 try {
   let ready = false;
-  for (let i = 0; i < 40; i++) {
-    assert.equal(server.exitCode, null, "Server exited during startup");
+  for (let i = 0; i < 100; i++) {
+    for (const server of servers)
+      assert.equal(server.exitCode, null, "Server exited during startup");
     await pause(250);
+    const backend = await fetch("http://127.0.0.1:4100/ready").catch(
+      () => null,
+    );
+    if (!backend?.ok) continue;
     const res = await health().catch(() => null);
     if (res?.ok && (await res.json()).ready) {
       ready = true;
@@ -44,7 +45,7 @@ try {
     }
   }
   assert(ready, "Test database is not ready");
-  for (const task of ["smoke", "test", "test:e2e", "eval:live"]) {
+  for (const task of ["smoke", "inspector", "test", "test:e2e", "eval:live"]) {
     const job = spawn(
       process.execPath,
       [process.env.npm_execpath, "run", task],
@@ -54,5 +55,5 @@ try {
     assert.equal(exit, 0, task + " failed");
   }
 } finally {
-  if (server.exitCode === null) server.kill();
+  for (const server of servers) if (server.exitCode === null) server.kill();
 }

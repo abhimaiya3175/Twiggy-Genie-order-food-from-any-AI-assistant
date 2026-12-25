@@ -1,0 +1,16 @@
+**
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!tsconfig.json
+!lib/
+!lib/**
+!apps/
+!apps/**
+!packages/
+!packages/**
+**/node_modules
+**/.next
+**/.env*
+**/.neon*
+**/*.tsbuildinfo

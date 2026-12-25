@@ -1,4 +1,5 @@
 .env*
+.neon*
 .vscode
 reports
 test-results

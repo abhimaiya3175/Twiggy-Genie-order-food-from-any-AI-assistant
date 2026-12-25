@@ -1,0 +1,211 @@
+import { z } from "zod";
+import { authenticate, password, verify, mint } from "../../lib/auth";
+import { basic, profile, centres, type Profile } from "../../lib/schema";
+
+import { pool, tx, check, origin, rate, Failure } from "../../lib/db";
+import { distance, exclusions } from "../../lib/policy";
+import { bounded, trusted } from "../../lib/http";
+
+export const maxDuration = 60;
+const credentials = z.strictObject({
+  email: z.email().max(254).toLowerCase(),
+  password: z.string().min(10).max(128),
+});
+function validate(p: Profile) {
+  const [lat, lng] = centres[p.city];
+  check(distance(lat, lng, p.lat, p.lng) <= 50, "OUTSIDE_SERVICE_AREA", 422);
+  return { ...p, allergens: exclusions(p.allergens) };
+}
+const cookie = (token: string) =>
+  "twiggy=" +
+  token +
+  "; HttpOnly; SameSite=Strict; Path=/; Max-Age=" +
+  (token ? 604800 : 0) +
+  (origin().startsWith("https:") ? "; Secure" : "");
+export async function handle(
+  req: Request,
+  request_id: string,
+  signed?: import("../../lib/auth").Actor,
+) {
+  const url = new URL(req.url),
+    path = url.pathname.slice(5),
+    method = req.method,
+    route = method + " " + path;
+  const ok = (data: unknown, status = 200, headers = {}) =>
+    Response.json({ data, request_id }, { status, headers });
+  trusted(req);
+  if (route === "GET cron/cleanup") {
+    check(
+      process.env.CRON_SECRET &&
+        req.headers.get("authorization") ===
+          "Bearer " + process.env.CRON_SECRET,
+      "UNAUTHORIZED",
+      401,
+    );
+    return ok(
+      await tx(async (db) => {
+        check(
+          (await db.query("select pg_try_advisory_xact_lock(9874) locked"))
+            .rows[0].locked,
+          "BUSY",
+        );
+        await db.query(
+          "delete from checkout.receipts where created<now()-interval '24 hours'",
+        );
+        await db.query(
+          "delete from agent.turns where created<now()-interval '7 days'",
+        );
+        await db.query(
+          "delete from checkout.previews where not used and expires<now()-interval '1 day'",
+        );
+        await db.query("delete from ops.limits where until_time<now()");
+        await db.query("delete from identity.tokens where expires<now()");
+        return {
+          removed: (
+            await db.query(
+              "delete from checkout.users where id in (select id from checkout.users where email is null and created<now()-interval '2 days' limit 500)",
+            )
+          ).rowCount,
+        };
+      }),
+    );
+  }
+  const body = ["POST", "PATCH"].includes(method)
+    ? z.record(z.string(), z.unknown()).parse(JSON.parse(await bounded(req)))
+    : {};
+  if (
+    ["POST auth/login", "POST auth/signup", "POST eval/token"].includes(route)
+  ) {
+    const evaluate = path === "eval/token";
+    await rate(path + (context.getStore()?.ip || "local"), evaluate ? 120 : 15);
+    if (evaluate)
+      check(process.env.EVAL_TOKEN_ENABLED !== "false", "DISABLED", 403);
+    let p: Profile | undefined,
+      email: string | undefined,
+      hash: string | undefined,
+      id: string;
+    if (evaluate) {
+      const b = basic.parse(body),
+        [lat, lng] = centres[b.city];
+      p = validate({
+        ...b,
+        lat,
+        lng,
+        address: "Demo delivery, " + b.city,
+        remember_usual: false,
+      });
+    } else if (path === "auth/signup") {
+      const x = credentials.extend({ profile }).parse(body);
+      email = x.email;
+      p = validate(x.profile);
+      hash = await password(x.password);
+    } else {
+      const x = credentials.parse(body);
+      const row = (
+        await pool.query("select * from checkout.users where email=$1", [
+          x.email,
+        ])
+      ).rows[0];
+      await verify(x.password, row?.password);
+      id = row.id;
+      p = row.profile;
+    }
+    return tx(async (db) => {
+      if (!id) {
+        const created = await db.query(
+          "insert into checkout.users(email,password,profile) values($1,$2,$3) on conflict do nothing returning id",
+          [email, hash, p],
+        );
+        check(created.rowCount, "EMAIL_TAKEN");
+        id = created.rows[0].id;
+      }
+      const { token } = await mint(db, id, evaluate ? "eval" : "session");
+      return evaluate
+        ? Response.json({ token })
+        : ok({ user_id: id, profile: p }, hash ? 201 : 200, {
+            "Set-Cookie": cookie(token),
+          });
+    });
+  }
+  const a = signed ?? (await authenticate(req)),
+    uid = a.uid,
+    session = a.kind === "session";
+  if (session && method !== "GET")
+    check(req.headers.get("origin") === origin(), "ORIGIN", 403);
+
+  if (path.startsWith("auth/") || path === "profile")
+    check(session, "SESSION_REQUIRED", 403);
+  if (route === "POST auth/logout") {
+    await pool.query("delete from identity.tokens where id=$1", [a.id]);
+    return new Response(null, {
+      status: 204,
+      headers: { "Set-Cookie": cookie("") },
+    });
+  }
+  if (route === "GET auth/tokens")
+    return ok(
+      (
+        await pool.query(
+          "select id,expires as expires_at from identity.tokens where uid=$1 and kind='personal'",
+          [uid],
+        )
+      ).rows,
+    );
+  if (route === "POST auth/tokens") {
+    await rate("reauth" + uid, 8);
+    await verify(
+      credentials.pick({ password: true }).parse(body).password,
+      (
+        await pool.query("select password from checkout.users where id=$1", [
+          uid,
+        ])
+      ).rows[0].password,
+    );
+    return ok(await tx((db) => mint(db, uid, "personal")), 201);
+  }
+  if (route.startsWith("DELETE auth/tokens/")) {
+    await pool.query(
+      "delete from identity.tokens where uid=$1 and id=$2 and kind='personal'",
+      [uid, z.uuid().parse(path.split("/")[2])],
+    );
+    return new Response(null, { status: 204 });
+  }
+  if (route === "GET profile" || route === "PATCH profile")
+    return tx(async (db) => {
+      const u = (
+        await db.query(
+          "select profile,version from checkout.users where id=$1 for update",
+          [uid],
+        )
+      ).rows[0];
+      if (method === "PATCH") {
+        const { expected_version, ...rest } = body;
+        check(expected_version === u.version, "STALE_PROFILE");
+        check(Object.keys(rest).length, "EMPTY_PATCH", 422);
+        const updated = validate(profile.parse({ ...u.profile, ...rest }));
+        if (updated.city !== u.profile.city)
+          check(
+            !(
+              await db.query(
+                "select 1 from checkout.users where id=$1 and lines<>'{}'::jsonb",
+                [uid],
+              )
+            ).rowCount,
+            "CLEAR_CART_BEFORE_CHANGING_CITY",
+          );
+        u.profile = updated;
+        await db.query(
+          "update checkout.users set profile=$2,version=version+1,revision=revision+1 where id=$1",
+          [uid, u.profile],
+        );
+        u.version++;
+        await db.query(
+          "update checkout.previews set void=true where uid=$1 and not used",
+          [uid],
+        );
+      }
+      return ok({ ...u.profile, version: u.version, location_source: "pin" });
+    });
+  throw new Failure("NOT_FOUND", 404);
+}
+import { context } from "../../packages/observability";

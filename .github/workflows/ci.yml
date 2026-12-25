@@ -12,7 +12,12 @@ jobs:
         with:
           node-version: 24
       - uses: pnpm/action-setup@v5
+      - name: Reject committed credentials
+        run: |
+          if git ls-files | grep -E '(^|/)(\.env($|\..*)|\.neon/|.*\.pem$)' | grep -vE '(^|/)\.env\.example$'; then exit 1; fi
+          if git grep -IlE 'BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY|postgres(ql)?://[^:@ /]+:[^@ /]+@[^ /]+\.neon\.tech' -- .; then exit 1; fi
       - run: pnpm install --frozen-lockfile
+      - run: pnpm audit --prod --audit-level high
       - run: |
           sed "s/REPLACE_ME/$(openssl rand -hex 24)/g" .env.example > .env
       - run: docker compose up -d --wait
@@ -21,6 +26,8 @@ jobs:
       - run: pnpm db:migrate
       - run: pnpm db:seed
       - run: pnpm db:seed
+      - run: pnpm check:roles
+      - run: pnpm eval:retrieval
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm build

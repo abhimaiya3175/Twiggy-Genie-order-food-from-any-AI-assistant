@@ -6,7 +6,8 @@ import {
 import { expect } from "vitest";
 import { loadEnvFile } from "node:process";
 import { existsSync } from "node:fs";
-if (existsSync(".env")) loadEnvFile(".env");
+if (existsSync(".env"))
+  loadEnvFile(existsSync(".env.twiggy-test") ? ".env.twiggy-test" : ".env");
 export const base = "http://127.0.0.1:3000";
 export async function request(path: string, token?: string, body?: object) {
   const r = await fetch(base + "/api/" + path, {

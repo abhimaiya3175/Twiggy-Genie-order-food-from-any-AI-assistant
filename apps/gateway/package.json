@@ -1,0 +1,5 @@
+{
+  "name": "@twiggy/gateway",
+  "private": true,
+  "type": "module"
+}

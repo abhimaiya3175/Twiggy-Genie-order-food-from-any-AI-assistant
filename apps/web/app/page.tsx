@@ -14,7 +14,12 @@ import {
   Plus,
   Minus,
 } from "lucide-react";
-import { centres, type Profile, type Result, type Dish } from "../lib/schema";
+import {
+  centres,
+  type Profile,
+  type Result,
+  type Dish,
+} from "../../../packages/contracts";
 import { Feast } from "./art";
 type Account = Profile & { version: number };
 type Cart = Result<"view_cart">;
@@ -723,7 +728,7 @@ export default function Home() {
                   </p>
                   <div className="prompts">
                     {prompts.map((q) => (
-                      <button key={q} onClick={() => send(q)}>
+                      <button disabled={busy} key={q} onClick={() => send(q)}>
                         {q}
                         <ChevronRight size={16} />
                       </button>
@@ -787,7 +792,9 @@ export default function Home() {
                 >
                   Confirm order
                 </button>
-                <button onClick={() => send("No")}>No, keep editing</button>
+                <button disabled={busy} onClick={() => send("No")}>
+                  No, keep editing
+                </button>
               </div>
             )}
             <form
@@ -828,7 +835,7 @@ export default function Home() {
               </small>
               {cart?.items.length ? (
                 <>
-                  <Lines cart={cart} edit={edit} />
+                  <Lines cart={cart} edit={busy ? undefined : edit} />
                   <button
                     className="primary"
                     disabled={!cart.can_preview || busy}
@@ -836,7 +843,9 @@ export default function Home() {
                   >
                     Review order <ArrowRight size={18} />
                   </button>
-                  <button onClick={() => send("Clear cart")}>Clear cart</button>
+                  <button disabled={busy} onClick={() => send("Clear cart")}>
+                    Clear cart
+                  </button>
                 </>
               ) : (
                 <p>Your picks will appear here.</p>
@@ -865,7 +874,11 @@ export default function Home() {
                 <ChevronRight size={16} />
               </button>
               {menu.map((d) => (
-                <button key={d.dish_id} onClick={() => edit(d, 1, true)}>
+                <button
+                  disabled={busy}
+                  key={d.dish_id}
+                  onClick={() => edit(d, 1, true)}
+                >
                   {d.name} · ₹{d.price} <Plus size={15} />
                 </button>
               ))}

@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
-if (existsSync(".env")) process.loadEnvFile(".env");
+const file = existsSync(".env.twiggy-test") ? ".env.twiggy-test" : ".env";
+if (!process.env.DATABASE_URL && existsSync(file)) process.loadEnvFile(file);
 const db = new URL(process.env.DATABASE_URL!);
 if (
   process.env.APP_ENV !== "test" ||

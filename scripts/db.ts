@@ -1,11 +1,21 @@
 import { readFileSync, existsSync as readFileExists } from "node:fs";
 import { parse } from "csv-parse/sync";
 import assert from "node:assert/strict";
+import { indexMenu } from "../apps/catalogue/retrieval";
+import { drizzle } from "drizzle-orm/node-postgres";
+import { migrate } from "drizzle-orm/node-postgres/migrator";
+import { PostgresSaver } from "@langchain/langgraph-checkpoint-postgres";
 import { Pool } from "pg";
 import { digest } from "../lib/db";
 import { z } from "zod";
 import { dishSchema, restaurantSchema } from "../lib/schema";
-if (readFileExists(".env")) process.loadEnvFile(".env");
+const file = readFileExists(".env.twiggy-test") ? ".env.twiggy-test" : ".env";
+if (
+  !process.env.DATABASE_URL &&
+  !process.env.DIRECT_DATABASE_URL &&
+  readFileExists(file)
+)
+  process.loadEnvFile(file);
 const mode = process.argv[2];
 const dir = "1797832421911-twiggy_genie_v1/twiggy_genie_v1/";
 const read = (file: string) => readFileSync(dir + file, "utf8");
@@ -77,14 +87,21 @@ const data = mode === "migrate" ? null : audit();
 if (mode !== "audit") {
   const pool = new Pool({
     connectionString:
-      process.env.DIRECT_DATABASE_URL || process.env.DATABASE_URL,
+      process.env.DIRECT_DATABASE_URL ||
+      process.env.DATABASE_URL_UNPOOLED ||
+      process.env.DATABASE_URL,
   });
   const db = await pool.connect();
   try {
+    await db.query("select pg_advisory_lock(72983)");
+    if (!data) {
+      await migrate(drizzle(db), { migrationsFolder: "migrations" });
+      await new PostgresSaver(pool, undefined, { schema: "agent" }).setup();
+      console.log("Drizzle migrations and LangGraph setup complete");
+    }
     await db.query("begin");
     await db.query("select pg_advisory_xact_lock(72983)");
-    if (!data) await db.query(readFileSync("migrations/001.sql", "utf8"));
-    else {
+    if (data) {
       for (const [table, list, key] of [
         ["restaurants", data.restaurants, "restaurant_id"],
         ["dishes", data.dishes, "dish_id"],
@@ -101,7 +118,7 @@ if (mode !== "audit") {
             0,
           );
         const result = await db.query(
-          `insert into ${table} select x->>'${key}',${dish ? "x->>'restaurant_id'," : ""}x from jsonb_array_elements($1) x on conflict(id) do update set info=excluded.info where ${table}.info<>excluded.info`,
+          `insert into catalogue.${table} ${dish ? "(id,rid,info)" : "(id,info)"} select x->>'${key}',${dish ? "x->>'restaurant_id'," : ""}x from jsonb_array_elements($1) x on conflict(id) do update set info=excluded.info where ${table}.info<>excluded.info`,
           [JSON.stringify(list)],
         );
         assert.equal(
@@ -112,6 +129,7 @@ if (mode !== "audit") {
         );
         console.log(table, result.rowCount, "changed");
       }
+      await indexMenu(db);
     }
     await db.query("commit");
   } finally {

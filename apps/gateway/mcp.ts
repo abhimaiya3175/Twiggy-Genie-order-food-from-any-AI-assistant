@@ -1,7 +1,7 @@
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
-import { authenticate, type Actor } from "../../lib/auth";
+import type { Actor } from "../../lib/auth";
 import { inputs, outputs, type Tool } from "../../lib/schema";
-import { execute } from "../../lib/commerce";
+import { execute, authenticate } from "../../packages/sdk";
 import { Failure, rate } from "../../lib/db";
 import { bounded, fail, trusted } from "../../lib/http";
 export const maxDuration = 20;
@@ -103,4 +103,4 @@ async function route(req: Request) {
     return fail(e);
   }
 }
-export { route as GET, route as POST, route as DELETE, route as OPTIONS };
+export { route };

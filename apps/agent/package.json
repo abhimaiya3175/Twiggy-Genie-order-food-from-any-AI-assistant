@@ -1,0 +1,5 @@
+{
+  "name": "@twiggy/agent",
+  "private": true,
+  "type": "module"
+}
