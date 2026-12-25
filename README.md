@@ -29,11 +29,11 @@ Create an account with a synthetic address, 10+ character password, Bengaluru, v
 
 Try “Show me two dosas from Sweet Corner 85 under ₹600, no peanuts” with a higher profile budget. Selecting a match keeps the servings and restrictions. “Suggest a meal” uses India time to break rating ties. Supported Hinglish examples include “kam teekha dosa ₹500 ke andar, bina moongfali”, “haan, par do kar do” to edit quantity, “haan” to approve the visible preview and “nahi” to decline. The app checks the seven listed allergens. It has no cross-contact information.
 
-Genie can run without a provider using a limited English grammar, dish IDs, menu choices and explicit controls. To enable Gemini, supply GOOGLE_GENERATIVE_AI_API_KEY and GENIE_MODEL on the server. This sends the user's message to Google. Avoid private details in messages. The AI SDK requests a typed read-only proposal. The controller owns writes and approval handling. Unsupported language can require clarification. The live provider path needs independent testing.
+Genie can run without a provider using a limited English grammar, dish IDs, menu choices and explicit controls. For Gemini 3.5 Flash-Lite, configure the server with a Google AI Studio key, `GENIE_MODEL=gemini-3.5-flash-lite`, its matching price record, and a positive daily budget. This sends the user's message to Google. Avoid private details in messages. The AI SDK requests a typed read-only proposal. The controller owns writes and approval handling. Unsupported language can require clarification. The live provider path needs independent testing.
 
 ## Neon preview
 
-Follow [the deployment guide](DEPLOYMENT.md) to link Neon, migrate, seed and configure isolated services. With the CLI set to twiggy-preview, run `pnpm build` then `pnpm preview:neon`. Use `pnpm preview:neon --smoke` for a temporary run through the web proxy and all eight tools. Run local tests from a fresh shell with no exported remote database settings.
+Follow [the deployment guide](DEPLOYMENT.md) to connect Vercel, Railway with private RabbitMQ, Neon with pgvector, Upstash Redis and Google AI Studio. Use [the Railway template](ops/railway.env.example) per service and [.env.example](.env.example) for local development. With the CLI set to twiggy-preview, run `pnpm build` then `pnpm preview:neon`. Use `pnpm preview:neon --smoke` for a temporary run through the web proxy and all eight tools. Run local tests from a fresh shell with no exported remote database settings.
 
 ## Connect a remote assistant
 
@@ -83,7 +83,7 @@ pnpm verify
 pnpm eval:report
 ```
 
-`verify` starts a loopback production server, checks all eight tools with the official SDK, checks discovery with MCP Inspector, runs Vitest and Playwright, evaluates all 40 prompts and stops the server. The checkout tests race 20 requests and temporarily change a test dish price. The planner test mocks the provider. To run individual checks against an already running local instance use the following commands.
+`verify` starts a loopback production server, checks all eight tools with the official SDK, checks discovery with MCP Inspector, runs Vitest and Playwright, evaluates all 40 prompts and stops the server. `pnpm verify --tests-only` skips the 40-prompt evaluation and leaves evaluation reports untouched. Both verification modes disable the live Gemini key for the isolated run. The checkout tests race 20 requests and temporarily change a test dish price. The planner test mocks the provider. To run individual checks against an already running local instance use the following commands.
 
 ```sh
 pnpm lint

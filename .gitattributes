@@ -1,1 +1,4 @@
 1797832421911-twiggy_genie_v1/** -text
+
+ops/rabbitmq/*.sh text eol=lf
+ops/rabbitmq/*.conf text eol=lf

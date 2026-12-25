@@ -192,7 +192,12 @@ export function startWorker() {
         console.error("sweep.unavailable"),
       );
       if (!channel) {
-        const conn = await connect(url!, { timeout: 4000 });
+        const conn = await connect(url!, {
+          timeout: 4000,
+          ...(process.env.RABBITMQ_CA_PEM
+            ? { ca: process.env.RABBITMQ_CA_PEM, rejectUnauthorized: true }
+            : {}),
+        });
         connection = conn;
         conn.on("error", () => {});
         conn.on("close", () => {

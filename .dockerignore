@@ -3,6 +3,8 @@
 !pnpm-lock.yaml
 !pnpm-workspace.yaml
 !tsconfig.json
+!scripts/
+!scripts/check-env.ts
 !lib/
 !lib/**
 !apps/
@@ -14,3 +16,9 @@
 **/.env*
 **/.neon*
 **/*.tsbuildinfo
+
+!ops/
+!ops/rabbitmq/
+!ops/rabbitmq/Dockerfile
+!ops/rabbitmq/start.sh
+!ops/rabbitmq/20-tls.conf

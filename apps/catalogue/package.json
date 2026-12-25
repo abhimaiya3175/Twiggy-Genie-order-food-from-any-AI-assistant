@@ -1,5 +1,9 @@
 {
   "name": "@twiggy/catalogue",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "scripts": {
+    "build": "tsc --noEmit -p ../../tsconfig.json",
+    "start": "node --import tsx ../service.ts"
+  }
 }

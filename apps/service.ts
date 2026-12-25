@@ -10,6 +10,8 @@ import { Readable } from "node:stream";
 import { context, log } from "../packages/observability";
 import {
   roles,
+  serviceRole,
+  hosted,
   validate,
   ports,
   endpoint,
@@ -181,16 +183,13 @@ async function serve(role: Role, port: number) {
     bodyParser: false,
     logger: ["error"],
   });
-  await app.listen(port, process.env.BIND_ADDRESS || "127.0.0.1");
+  await app.listen(
+    port,
+    process.env.BIND_ADDRESS || (hosted ? "::" : "127.0.0.1"),
+  );
   return app;
 }
-const role = process.env.SERVICE as Role | undefined;
-if (
-  !role &&
-  process.env.APP_ENV !== "test" &&
-  process.env.APP_ENV !== "development"
-)
-  throw Error("Set SERVICE");
+const role = serviceRole();
 if (!role) process.env.SERVICE_SECRET ||= crypto.randomUUID();
 const active = role
   ? [role]

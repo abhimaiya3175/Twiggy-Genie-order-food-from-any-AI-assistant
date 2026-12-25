@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
+import { createServer } from "node:net";
 import { setTimeout as pause } from "node:timers/promises";
 import assert from "node:assert/strict";
 
@@ -13,24 +14,32 @@ assert.equal(db.hostname, "127.0.0.1");
 assert.equal(db.pathname, "/twiggy_test");
 assert(!process.env.VERCEL && !process.env.VERCEL_URL);
 assert(!process.env.BASE_URL || process.env.BASE_URL === url);
-assert(
-  !process.env.GOOGLE_GENERATIVE_AI_API_KEY,
-  "Use the separate eval:live command for real model requests",
-);
+// This runner starts its own isolated stack. Never send fixtures to a real model.
+if (process.env.GOOGLE_GENERATIVE_AI_API_KEY) {
+  console.log(
+    "Gemini disabled for verification. Use eval:live for provider testing.",
+  );
+  process.env.GOOGLE_GENERATIVE_AI_API_KEY = "";
+}
 assert(existsSync("apps/web/.next/BUILD_ID"), "Run pnpm build first");
 const health = () =>
   fetch(url + "/api/health", {
     redirect: "error",
     signal: AbortSignal.timeout(2000),
   });
-assert(
-  !(await health().catch(() => null)),
-  "Stop the server on port 3000 before running verification",
-);
+// Check the exact loopback bindings used by local.mjs. An unrelated wildcard
+// listener can answer HTTP on Windows even when these bindings are available.
+for (const port of [3000, 4100]) {
+  const probe = createServer();
+  probe.listen({ host: "127.0.0.1", port, exclusive: true });
+  await once(probe, "listening");
+  probe.close();
+  await once(probe, "close");
+}
 const servers = start();
 try {
   let ready = false;
-  for (let i = 0; i < 100; i++) {
+  for (let i = 0; i < 480; i++) {
     for (const server of servers)
       assert.equal(server.exitCode, null, "Server exited during startup");
     await pause(250);
@@ -45,7 +54,9 @@ try {
     }
   }
   assert(ready, "Test database is not ready");
-  for (const task of ["smoke", "inspector", "test", "test:e2e", "eval:live"]) {
+  const checks = ["smoke", "inspector", "test", "test:e2e"];
+  if (!process.argv.includes("--tests-only")) checks.push("eval:live");
+  for (const task of checks) {
     const job = spawn(
       process.execPath,
       [process.env.npm_execpath, "run", task],

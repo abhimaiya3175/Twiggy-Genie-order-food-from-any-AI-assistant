@@ -4,7 +4,11 @@ let client: Redis | undefined;
 export function cache() {
   if (!process.env.REDIS_URL) return;
   if (!client) {
+    const url = new URL(process.env.REDIS_URL);
     client = new Redis(process.env.REDIS_URL, {
+      ...(url.protocol === "rediss:"
+        ? { tls: { servername: url.hostname, rejectUnauthorized: true } }
+        : {}),
       maxRetriesPerRequest: 1,
       connectTimeout: 1200,
       commandTimeout: 2000,
