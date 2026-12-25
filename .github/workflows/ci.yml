@@ -1,0 +1,33 @@
+name: Verify Twiggy
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v4
+      - run: pnpm install --frozen-lockfile
+      - run: |
+          sed "s/LOCAL_PASSWORD/$(openssl rand -hex 24)/g" .env.example > .env
+          docker compose up -d --wait
+          pnpm check:env
+          pnpm db:migrate
+          pnpm db:seed
+          pnpm db:seed
+          pnpm lint
+          pnpm typecheck
+          pnpm build
+          pnpm exec playwright install --with-deps chromium
+      - run: |
+          pnpm start > /tmp/twiggy-server.log 2>&1 &
+          curl -fsS --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:3000/api/health
+          pnpm smoke
+          pnpm test
+          pnpm test:e2e
+          pnpm eval:live --all
