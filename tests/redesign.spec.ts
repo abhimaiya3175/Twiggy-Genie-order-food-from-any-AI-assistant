@@ -262,3 +262,51 @@ test("Explore opens one restaurant at a time and restores the restaurant search"
   await button(page, "Back to restaurants").click();
   await expect(page.getByRole("searchbox")).toHaveValue("Sweet Corner 85");
 });
+test("chat menu survives reload and cart checkout requires separate demo approvals", async ({
+  page,
+}) => {
+  await screen(page, 360);
+  await signup(page);
+  await button(page, "Settings").click();
+  await page.getByLabel("Maximum spice level").selectOption("4");
+  await page.getByLabel("Chatbot tone").selectOption("foodie");
+  await button(page, "Save preferences").click();
+  await send(page, "Show the menu for Sweet Corner 85");
+  const picks = page.locator(".picks .dish");
+  await expect(picks.first()).toBeVisible();
+  await expect(page.locator(".activity")).toContainText("get_menu");
+  await expect(page.locator(".answer")).toContainText("My pick");
+  await geometry(page);
+  await page.reload();
+  await expect(page.locator(".mine")).toContainText(
+    "Show the menu for Sweet Corner 85",
+  );
+  await picks
+    .first()
+    .getByRole("button", { name: /Add to cart/ })
+    .click();
+  const tab = page.locator("nav button").filter({ hasText: "Cart" });
+  await expect(tab).toContainText("1");
+  await tab.click();
+  await page.getByRole("button", { name: /Increase/ }).click();
+  await expect(tab).toContainText("2");
+  await expect(page.locator(".receipt")).toContainText("Estimated delivery");
+  await geometry(page);
+  await button(page, "Demo checkout").click();
+  const dialog = page.getByRole("dialog", { name: "Demo checkout" });
+  await expect(dialog).toContainText("No payment");
+  await dialog.getByText("Keep editing").click();
+  await expect(dialog).not.toBeVisible();
+  await button(page, "Genie chat").click();
+  await send(page, "make it eight");
+  await expect(page.locator(".review:visible")).toContainText(
+    "two separate approvals",
+  );
+  await tab.click();
+  await button(page, "Demo checkout").click();
+  await dialog.getByRole("button", { name: "Confirm order" }).click();
+  await dialog.getByRole("button", { name: "Confirm again" }).click();
+  await expect(page.locator("nav [aria-current]")).toHaveText("Orders");
+  await expect(page.locator(".scroll article progress")).toBeVisible();
+  await expect(tab).toContainText("0");
+});

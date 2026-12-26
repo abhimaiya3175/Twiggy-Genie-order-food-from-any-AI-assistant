@@ -62,7 +62,11 @@ export function exclusions(list: string[]) {
   ].sort();
 }
 export function merge(a: Rules, b: Rules = {}): Rules {
-  const diets = ["jain", "veg", "eggetarian", "nonveg"] as const;
+  check(
+    !([a.diet, b.diet].includes("vegan") && [a.diet, b.diet].includes("jain")),
+    "DIET",
+  );
+  const diets = ["vegan", "jain", "veg", "eggetarian", "nonveg"] as const;
   const r = {
     diet: diets.find((x) => x === a.diet || x === b.diet),
     exclude_allergens: exclusions([
@@ -84,6 +88,10 @@ export function issue(d: Dish, r: Rules) {
   if (d.allergens.some((a) => r.exclude_allergens?.includes(a)))
     return "ALLERGEN";
   if (
+    (r.diet === "vegan" &&
+      (d.vegan_verified !== true ||
+        d.veg_type !== "veg" ||
+        d.allergens.some((a) => ["egg", "dairy", "shellfish"].includes(a)))) ||
     (r.diet === "jain" && (!d.jain_friendly || d.veg_type !== "veg")) ||
     (r.diet === "veg" && d.veg_type !== "veg") ||
     (r.diet === "eggetarian" && d.veg_type === "nonveg")
@@ -107,6 +115,7 @@ export async function catalog(
     and (d.info->>'price')::int * $4::int <= $5::int
     and not ((d.info->'allergens')::jsonb ?| $6::text[])
     and case $7::text
+      when 'vegan' then d.info->>'veg_type'='veg' and d.info->>'vegan_verified'='true'
       when 'jain' then d.info->>'veg_type'='veg' and (d.info->>'jain_friendly')::boolean
       when 'veg' then d.info->>'veg_type'='veg'
       when 'eggetarian' then d.info->>'veg_type'<>'nonveg'
@@ -184,6 +193,7 @@ export async function search(
         (!f.restaurant ||
           [norm(r.name), norm(r.restaurant_id)].includes(norm(f.restaurant))) &&
         !issue(d, rules) &&
+        d.spice_level <= (p.spice_limit ?? 5) &&
         d.price * (f.quantity ?? 1) <= rules.max_total! &&
         d.price >= (f.min_price ?? 0) &&
         d.price <= (f.max_price ?? Infinity) &&

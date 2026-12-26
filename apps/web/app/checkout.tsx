@@ -34,10 +34,12 @@ function spice(x: { min_spice?: number; max_spice?: number }) {
 function Lines({
   cart,
   edit,
+  breakdown,
   busy,
 }: {
   cart: Cart;
   edit?: Edit;
+  breakdown?: boolean;
   busy: boolean;
 }) {
   return (
@@ -84,6 +86,15 @@ function Lines({
                   >
                     <Plus />
                   </button>
+                  {q > 1 && (
+                    <button
+                      disabled={busy}
+                      aria-label={"Remove " + d.name}
+                      onClick={() => edit(d, 0)}
+                    >
+                      <Trash2 />
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -91,6 +102,22 @@ function Lines({
           </div>
         );
       })}
+      {breakdown && (
+        <div className="receipt">
+          <div className="row">
+            <span>Subtotal</span>
+            <span className="price">{money(cart.total)}</span>
+          </div>
+          <div className="row">
+            <span>Demo delivery</span>
+            <span>Free</span>
+          </div>
+          <div className="row">
+            <span>Estimated delivery</span>
+            <b>{cart.eta_minutes} min</b>
+          </div>
+        </div>
+      )}
       <div className="total row">
         <b>Total</b>
         <strong className="price">{money(cart.total)}</strong>
@@ -195,6 +222,7 @@ export function CartPanel({
   review,
   settings,
   explore,
+  checkout,
 }: {
   cart: Cart;
   busy: boolean;
@@ -204,6 +232,7 @@ export function CartPanel({
   review: () => void;
   settings: () => void;
   explore: () => void;
+  checkout?: () => void;
 }) {
   const r = cart.constraints;
   const rules = [
@@ -241,7 +270,7 @@ export function CartPanel({
         </div>
       )}
       {count ? (
-        <Lines cart={cart} edit={edit} busy={busy} />
+        <Lines cart={cart} edit={edit} busy={busy} breakdown={!!checkout} />
       ) : (
         <div className="empty">
           <span>
@@ -267,19 +296,30 @@ export function CartPanel({
       {!!cart.issues.length && (
         <button onClick={settings}>Edit preferences</button>
       )}
-      {(!!count || preview) && (
+      {checkout && !!count ? (
         <button
-          className={"primary wide" + (preview?.second ? " amber" : "")}
-          disabled={busy || (!preview && !cart.can_preview)}
-          onClick={preview ? review : () => send("Preview", "Review order")}
+          className="primary wide"
+          disabled={busy || !cart.can_preview}
+          onClick={checkout}
         >
-          {preview?.second
-            ? "Second approval pending"
-            : preview
-              ? "View confirmation"
-              : "Review order"}
-          <ArrowRight />
+          Demo checkout <ArrowRight />
         </button>
+      ) : (
+        !checkout &&
+        (!!count || preview) && (
+          <button
+            className={"primary wide" + (preview?.second ? " amber" : "")}
+            disabled={busy || (!preview && !cart.can_preview)}
+            onClick={preview ? review : () => send("Preview", "Review order")}
+          >
+            {preview?.second
+              ? "Second approval pending"
+              : preview
+                ? "View confirmation"
+                : "Review order"}
+            <ArrowRight />
+          </button>
+        )
       )}
       {(!!count || !!rules.length) && (
         <button

@@ -1,6 +1,6 @@
 # Twiggy Genie
 
-Order simulated meals in six Indian cities through a web assistant or an MCP client. The Next.js 16 and React 19 frontend provides four workspace views (**Genie chat**, **Explore**, **Orders**, and **Settings**, with a responsive cart/orders drawer on narrow screens) and calls a NestJS and Fastify gateway. The browser, Genie and external assistants share one PostgreSQL checkout. No payments, real deliveries or restaurant contact.
+Order simulated meals in six Indian cities through a web assistant or an MCP client. The Next.js 16 and React 19 frontend provides five workspace views (**Genie chat**, **Explore**, **Cart**, **Orders**, and **Settings**, with a responsive cart/orders drawer on narrow screens) and calls a NestJS and Fastify gateway. The browser, Genie and external assistants share one PostgreSQL checkout. No payments, real deliveries or restaurant contact.
 
 See [Connect a remote assistant](#connect-a-remote-assistant) for a test token and the eight tools. See [Hybrid planning and evaluation](#hybrid-planning-and-evaluation) for local benchmarks with and without Gemini.
 
@@ -29,7 +29,7 @@ Create an account with a synthetic address, 10+ character password, Bengaluru, v
 
 Try “Show me two dosas from Sweet Corner 85 under ₹600, no peanuts” with a higher profile budget. Selecting a match keeps the servings and restrictions. “Suggest a meal” uses India time to break rating ties. Supported Hinglish examples include “kam teekha dosa ₹500 ke andar, bina moongfali”, “haan, par do kar do” to edit quantity, “haan” to approve the visible preview and “nahi” to decline. The app checks the seven listed allergens. It has no cross-contact information.
 
-Genie can run without a provider using an English and Hinglish parser, dish IDs, menu choices and explicit controls. For Gemini 3.5 Flash-Lite, configure the server with a Google AI Studio key, `GENIE_MODEL=gemini-3.5-flash-lite`, its matching price record, and a positive daily budget. This sends the user's message to Google. Avoid private details in messages. The AI SDK requests a typed read-only proposal. The controller owns writes and approval handling. Unsupported language can require clarification. The provider benchmark below exercises the local gateway. Repeat the acceptance run on each deployment.
+Genie can run without a provider using an English and Hinglish parser, dish IDs, menu choices and explicit controls. For Gemini 3.5 Flash-Lite, configure the server with a Google AI Studio key, `GENIE_MODEL=gemini-3.5-flash-lite`, its matching price record, and a positive daily budget. This sends the current food request, up to four recent turns, ordering preferences, cart summary and recently referenced dishes to Google. The profile projection excludes the address, coordinates and credentials. Avoid private details in messages. The AI SDK requests a typed read-only proposal. The controller owns writes and approval handling. Unsupported language can require clarification. The provider benchmark below exercises the local gateway. Repeat the acceptance run on each deployment.
 
 ## Neon preview
 
@@ -49,7 +49,7 @@ TOKEN="$(curl -fsS -X POST "$BASE_URL/api/eval/token" \
 curl -fsS "$BASE_URL/api/cart" -H "Authorization: Bearer $TOKEN"
 ```
 
-`POST /api/eval/token` returns exactly `{"token":"…"}`. Supported diets are veg, jain, eggetarian and nonveg. Missing budget defaults to ₹500. Each request creates a separate user. For an existing web account, open city settings and use **Connect an assistant** to issue or revoke a personal token. Copy it before leaving the page. The equivalent API uses POST `{"password":"…"}` to `/api/auth/tokens` from an authenticated same-origin session. Store the returned personal token securely. GET the same route to list metadata. DELETE `/api/auth/tokens/{id}` to revoke.
+`POST /api/eval/token` returns exactly `{"token":"…"}`. Supported diets are veg, vegan, jain, eggetarian and nonveg. Vegan mode requires `vegan_verified` to be true. The supplied catalogue lacks this verification. The optional `spice_limit` is an inclusive ceiling from 0 through 5. The optional `tone` accepts concise, friendly or foodie. Missing budget defaults to ₹500. Each request creates a separate user. For an existing web account, open city settings and use **Connect an assistant** to issue or revoke a personal token. Copy it before leaving the page. The equivalent API uses POST `{"password":"…"}` to `/api/auth/tokens` from an authenticated same-origin session. Store the returned personal token securely. GET the same route to list metadata. DELETE `/api/auth/tokens/{id}` to revoke.
 
 Use Streamable HTTP at `<BASE_URL>/mcp` with `Authorization: Bearer <TOKEN>`. In MCP Inspector select Streamable HTTP, add the bearer header, connect and list tools. For a browser origin, configure MCP_ALLOWED_ORIGINS as a comma-separated exact allowlist. Native clients can omit Origin. This application uses manually supplied bearer credentials. Clients requiring full OAuth discovery need an adapter. Both 2025-11-25 and 2026-07-28 SDK flows were exercised locally.
 
@@ -100,10 +100,11 @@ pnpm eval:live --base-url http://127.0.0.1:3000 --all
 
 ### Web workspace
 
-- **Genie chat:** Multiline composer (`Enter` to send, `Shift+Enter` for newline), per-turn Hinglish detection, collapsible tool-activity summaries (keeping raw tool arguments hidden), Indian-formatted totals, explicit `Confirm order` / `Confirm again` approval cards and `sessionStorage`-scoped thread resumption (`twiggy-thread:<cart_id>`).
-- **Explore:** Browse open restaurants in your city, filter by price per dish and spice level, and open one restaurant menu at a time.
-- **Orders:** Live order progress tracking via SSE (with polling fallback) and explicit inline cancellation before preparation.
-- **Settings:** Edit profile preferences, delivery pin, budget, allergens, usual-order memory, and personal MCP bearer tokens (password-reauthenticated create/revoke).
+- **Genie chat** shows interactive dishes and a collapsible MCP trace with real durations and redacted summaries. Try “What do you recommend at Sweet Corner 85?” followed by “Show their menu”, or “Compare dosa and idli”. PostgreSQL stores prompts and replies for reload. The current tab remembers the conversation ID and restores the most recent 20 turns. New chat starts a fresh thread.
+- **Explore** opens one restaurant at a time and supports price, diet and spice filters.
+- **Cart** shares the live cart with chat and Explore. Change quantities, remove lines and select **Demo checkout** to review the subtotal, ETA, masked destination and expiry. Confirm the simulated order once, or twice above ₹2,000. No money changes hands.
+- **Orders** shows the live SSE timeline with a polling fallback and cancellation before preparation.
+- **Settings** saves city, pin, budget, diet, allergens, maximum spice, chatbot tone and usual-order memory. It also manages personal MCP tokens.
 
 ### Hybrid planning and evaluation
 
@@ -125,7 +126,7 @@ pnpm eval:benchmark flash38           # original 40, live candidate override for
 pnpm eval:report configured           # update the table from the named run
 ```
 
-The [additional suite](eval/challenges.jsonl) contains 25 cases each for spelling, Hinglish, ambiguity, conflicts, injection attempts, edits, checkout and discovery. They are synthetic variants separate from the original 40. The runner checks chat events, stored order IDs and counts, cart changes, constraints and approval challenges. The [fallback run](reports/challenge/results.json) passed 200/200 with an average of 3.225 MCP calls. The [Flash-Lite sample](reports/challenge-sample/results.json) passed 16/16 with 11 provider requests. These scores measure the synthetic regression scenarios only. The competition's hidden requests were unavailable. The live sample takes the third and fourteenth case of each group in file order. Deterministic guardrails and checkout turns can skip inference. The full live run takes at least 15 minutes and needs sufficient daily request and spending limits. A live run fails if any model call falls back or the whole run uses no model.
+The [additional suite](eval/challenges.jsonl) contains 25 cases each for spelling, Hinglish, ambiguity, conflicts, injection attempts, edits, checkout and discovery. They are synthetic variants separate from the original 40. The runner checks chat events, stored order IDs and counts, cart changes, constraints and approval challenges. The [fallback run](reports/challenge/results.json) passed 200/200 with an average of 3.235 MCP calls. The [Flash-Lite sample](reports/challenge-sample/results.json) passed 16/16 with 11 provider requests. These scores measure the synthetic regression scenarios only. The competition's hidden requests were unavailable. The live sample takes the third and fourteenth case of each group in file order. Deterministic guardrails and checkout turns can skip inference. The full live run takes at least 15 minutes and needs sufficient daily request and spending limits. A live run fails if any model call falls back or the whole run uses no model.
 
 Each benchmark replaces its own report directory's summary and cases. On 2026-12-26, both [fallback](reports/fallback/summary.md) and [Gemini 3.5 Flash-Lite](reports/configured/summary.md) passed 34 of 40 locally, including all feasible cases. The initial [Gemini 3.8 Flash attempt](reports/flash38/summary.md) used fallback on all 35 provider attempts and failed the model requirement. Flash-Lite remains configured. Check [Google's pricing](https://ai.google.dev/gemini-api/docs/pricing#gemini-3.8-flash) before repeating the candidate run.
 

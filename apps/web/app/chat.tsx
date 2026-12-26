@@ -191,6 +191,9 @@ export function Chat({
           {account.city}
           <i />
           {diets[account.diet]}
+          {(account.spice_limit ?? 5) < 5 && (
+            <span>Spice ≤ {account.spice_limit}/5</span>
+          )}
           <i />
           {account.allergens.length
             ? "Avoid " + account.allergens.map(named).join(", ")
@@ -236,8 +239,7 @@ export function Chat({
           <>
             {restored && (
               <small className="notice">
-                Restored Genie replies · Original prompts aren’t in the saved
-                history.
+                Restored Genie replies · Recent conversation
               </small>
             )}
             {turns.map((t) => {
@@ -288,13 +290,19 @@ export function Chat({
                           <DishCard
                             key={d.dish_id}
                             dish={d}
+                            inChat
+                            replacement={t.replacement}
                             restaurant={t.names?.[d.restaurant_id]}
                             disabled={busy || choice !== t.id}
                             servings={t.quantity || 1}
                             add={() =>
                               send(
-                                "Add " + d.dish_id,
-                                "Add " + (t.quantity ?? 1) + " × " + d.name,
+                                (t.replacement ? "Replace with " : "Add ") +
+                                  d.dish_id,
+                                (t.replacement ? "Replace with " : "Add ") +
+                                  (t.quantity ?? 1) +
+                                  " × " +
+                                  d.name,
                               )
                             }
                           />

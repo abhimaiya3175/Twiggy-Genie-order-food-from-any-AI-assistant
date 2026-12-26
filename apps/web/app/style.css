@@ -1709,6 +1709,79 @@ dialog.sheet {
     padding: 6px;
   }
 }
+.cart-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--green);
+  color: white;
+  font-size: 12px;
+}
+.layout.cart-view {
+  grid-template-columns: minmax(0, 1fr);
+}
+.cart-page {
+  max-width: 760px;
+  margin: 0 auto;
+}
+.receipt {
+  display: grid;
+  gap: 8px;
+  padding: 16px 0;
+  color: var(--muted);
+}
+.picks .dish-add button {
+  white-space: nowrap;
+  padding-inline: 10px;
+}
+@media (max-width: 1080px) and (min-width: 961px) {
+  nav button {
+    padding-inline: 6px;
+    gap: 4px;
+  }
+  .head-inner {
+    gap: 8px;
+  }
+}
+@media (max-width: 620px) {
+  nav button {
+    position: relative;
+    min-width: 0;
+  }
+  .cart-count {
+    position: absolute;
+    top: 0;
+    right: 3px;
+    min-width: 17px;
+    height: 17px;
+    font-size: 11px;
+  }
+  .picks .dish {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+  .picks .dish-add {
+    display: flex;
+    flex-direction: row;
+    justify-content: space-between;
+    width: 100%;
+    align-items: center;
+  }
+  .cart-page {
+    padding: 8px 12px;
+  }
+}
+@media (max-width: 385px) {
+  nav button {
+    font-size: 11px;
+  }
+  .cart-count {
+    right: 0;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

@@ -9,11 +9,13 @@ import {
   type Preview,
 } from "./common";
 type Event =
+  | { name: "prompt"; data: { text: string } }
   | { name: "tool" | "tool_end"; data: Activity }
   | {
       name: "choices";
       data: {
         items: Turn["choices"];
+        replacement?: boolean;
         restaurants?: Turn["names"];
         quantity: number;
       };
@@ -34,6 +36,8 @@ export function fresh(id: string, prompt?: string): Turn {
 }
 export function apply(turn: Turn, e: Event, prior?: Preview): Turn {
   switch (e.name) {
+    case "prompt":
+      return { ...turn, prompt: e.data.text };
     case "tool":
       return { ...turn, tools: [...turn.tools, e.data] };
     case "tool_end":
@@ -53,6 +57,7 @@ export function apply(turn: Turn, e: Event, prior?: Preview): Turn {
       return {
         ...turn,
         choices: e.data.items,
+        replacement: e.data.replacement,
         names: e.data.restaurants,
         quantity: e.data.quantity,
       };

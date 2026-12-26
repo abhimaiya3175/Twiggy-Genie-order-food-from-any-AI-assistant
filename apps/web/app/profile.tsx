@@ -59,6 +59,7 @@ function Password({
 function Fields({ profile: p }: { profile?: Account }) {
   const [city, setCity] = useState(p?.city ?? "Bengaluru");
   const [lat, lng] = centres[city];
+  const [dietValue, setDietValue] = useState(p?.diet ?? "veg");
   const citySelect = (
     <label>
       City
@@ -76,7 +77,11 @@ function Fields({ profile: p }: { profile?: Account }) {
   const diet = (
     <label>
       Diet
-      <select name="diet" defaultValue={p?.diet ?? "veg"}>
+      <select
+        name="diet"
+        value={dietValue}
+        onChange={(e) => setDietValue(e.target.value as Account["diet"])}
+      >
         {Object.entries(diets).map(([k, v]) => (
           <option value={k} key={k}>
             {v}
@@ -104,6 +109,41 @@ function Fields({ profile: p }: { profile?: Account }) {
         {diet}
         {budget}
       </div>
+      {dietValue === "vegan" && (
+        <p className="warning" role="status">
+          Only verified vegan dishes qualify. The current catalogue has no
+          verified vegan dishes.
+        </p>
+      )}
+      {p && (
+        <div className="pair">
+          <label>
+            Maximum spice level
+            <select name="spice_limit" defaultValue={p.spice_limit ?? 5}>
+              {[
+                "0 · No spice",
+                "1 · Very mild",
+                "2 · Mild",
+                "3 · Medium",
+                "4 · Hot",
+                "5 · Any level",
+              ].map((label, i) => (
+                <option key={i} value={i}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Chatbot tone
+            <select name="tone" defaultValue={p.tone ?? "friendly"}>
+              <option value="concise">Concise</option>
+              <option value="friendly">Friendly</option>
+              <option value="foodie">Foodie</option>
+            </select>
+          </label>
+        </div>
+      )}
       <fieldset>
         <legend>
           Allergens to avoid <span>· Optional</span>

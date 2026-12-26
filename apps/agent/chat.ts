@@ -3,6 +3,7 @@ import {
   StreamableHTTPClientTransport,
 } from "@modelcontextprotocol/client";
 import { orchestrate, type TurnResult } from "./graph";
+import { discover, focusOn, present, type Focus } from "./discovery";
 import { endpoint } from "../../packages/config";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -35,11 +36,13 @@ const input = z.strictObject({
   preview_ref: z.uuid().optional(),
 });
 type State = {
+  focus?: Focus;
   pending?: { id: string; ref: string; challenge?: string; total: number };
   order?: string;
   choices?: Dish[];
   servings?: number;
   choiceVersion?: number;
+  replace?: string;
   cancel?: string;
   hinglish?: boolean;
   constraints?: Rules;
@@ -88,11 +91,24 @@ export async function chat(actor: Actor, raw: unknown) {
       "insert into agent.turns(uid,id,chat,digest) values($1,$2,$3,$4)",
       [uid, turn, id, fingerprint(x)],
     );
-    return { delegated, state: row.state as State };
+    const recent = await db.query(
+      "select events from agent.turns where uid=$1 and chat=$2 and events is not null order by created desc limit 4",
+      [uid, id],
+    );
+    const history = recent.rows.reverse().map(({ events }) => ({
+      user: String(
+        events.find((e: Event) => e.name === "prompt")?.data.text ?? "",
+      ).slice(0, 350),
+      genie: String(
+        events.find((e: Event) => e.name === "reply")?.data.message ?? "",
+      ).slice(0, 350),
+    }));
+    return { delegated, state: row.state as State, history };
   });
   return stream(async (emit) => {
     if (work.replay) {
-      for (const e of work.replay) emit(e.name, e.data);
+      for (const e of work.replay)
+        if (e.name !== "prompt") emit(e.name, e.data);
       return;
     }
     const { state, delegated } = work;
@@ -102,6 +118,11 @@ export async function chat(actor: Actor, raw: unknown) {
       emit(name, data);
     };
     send("conversation", { conversation_id: id });
+    const prompt = x.message.replace(
+      /\b(?:bearer\s+\S+|[\w-]{32,}|[\w.+-]+@[\w.-]+)\b/gi,
+      "[hidden]",
+    );
+    events.push({ name: "prompt", data: { text: prompt } });
     const client = new Client({ name: "genie", version: "1.0.0" });
     const deadline = AbortSignal.timeout(45000);
     let calls = 0,
@@ -185,7 +206,7 @@ export async function chat(actor: Actor, raw: unknown) {
         const c = parsed as Result<"view_cart">;
         version = c.version;
         selectedIds = c.items.map((i) => i.dish.dish_id);
-        send("cart", parsed);
+        send("cart", outputs.add_to_cart.parse(c));
       }
       return parsed;
     };
@@ -196,6 +217,13 @@ export async function chat(actor: Actor, raw: unknown) {
         constraints: extra,
         usual,
       });
+      const dishes = p.cart.items.map((i) => i.dish);
+      state.focus = focusOn(
+        dishes,
+        { [p.cart.restaurant_id!]: p.restaurant_name },
+        p.cart.constraints,
+        dishes.length === 1 ? p.cart.items[0].quantity : 1,
+      );
       state.pending = {
         ref: randomUUID(),
         id: confirmation_id,
@@ -266,7 +294,12 @@ export async function chat(actor: Actor, raw: unknown) {
         return c.total
           ? "Your cart totals ₹" + c.total + "."
           : "Your cart is empty.";
-      const selection = s.match(/^add (d\d{4})$/)?.[1];
+      if (/^(hi|hello|hey|namaste|hey genie)[!.]*$/.test(s))
+        return "Hi! I can show local menus, compare dishes or find something that fits your budget. What are you craving?";
+      if (/^(thanks|thank you|shukriya)[!.]*$/.test(s))
+        return "You’re welcome! Enjoy your meal.";
+      const replacement = s.match(/^replace with (d\d{4})$/)?.[1];
+      const selection = replacement ?? s.match(/^add (d\d{4})$/)?.[1];
       const ordinal = s.match(
         /^(?:add |choose |take )?(?:the )?(first|second|third|1st|2nd|3rd)(?: one| option| dish)?[.!]*$/,
       )?.[1];
@@ -284,20 +317,25 @@ export async function chat(actor: Actor, raw: unknown) {
           : state.choices?.find((d) => norm(d.dish_id) === selection);
       if (ordinal && !selected)
         return "Which dish should I add from the current suggestions?";
+      if (replacement && (!selected || !state.replace))
+        return "Please request fresh replacement options.";
       if (followup && !selected && c.items.length !== 1)
         return "Which dish should I change?";
       const saved = {
         quantity: state.servings,
         constraints: state.constraints,
         version: state.choiceVersion,
+        replace: state.replace,
       };
       delete state.choices;
       delete state.servings;
       delete state.constraints;
       delete state.choiceVersion;
+      delete state.replace;
       if (s === "clear cart") {
         await call("add_to_cart", { ...write, action: "clear" });
         delete state.choices;
+        delete state.focus;
         delete state.constraints;
         return "Cart cleared.";
       }
@@ -323,9 +361,38 @@ export async function chat(actor: Actor, raw: unknown) {
           return updated.items.length ? updated.version : null;
         },
       });
+      const remove = s.match(
+        /^remove (?:the )?(first|second|third|1st|2nd|3rd|last)(?: one| item| dish)?[.!]*$/,
+      )?.[1];
+      if (remove) {
+        const pos =
+          remove === "last"
+            ? c.items.length - 1
+            : ["first", "second", "third", "1st", "2nd", "3rd"].indexOf(
+                remove,
+              ) % 3;
+        const line = c.items[pos];
+        if (!line) return "Which cart item should I remove?";
+        return edit({
+          action: "remove",
+          dish_id: line.dish.dish_id,
+          constraints: undefined,
+        });
+      }
       if (selected) {
         if (saved.version !== c.version)
           return "Your cart or profile changed. Would you like fresh suggestions?";
+        if (saved.replace) {
+          if (!replacement && !ordinal)
+            return "This only fits as a replacement. Which dish should I swap in?";
+          return edit({
+            action: "replace",
+            dish_id: saved.replace,
+            replacement_dish_id: selected.dish_id,
+            quantity: saved.quantity,
+            constraints: saved.constraints,
+          });
+        }
         return edit({
           dish_id: selected.dish_id,
           quantity: followup ? quantity(s) : saved.quantity,
@@ -395,10 +462,51 @@ export async function chat(actor: Actor, raw: unknown) {
           return "Your cart already has food. Clear it before requesting your usual?";
         return preview(c.version, hard, true);
       }
-      const proposal = await plan(x.message, hard, (data) =>
-        send("usage", data),
-      );
-      if (!proposal) return "What dish or cuisine are you in the mood for?";
+      const focus = state.focus;
+      const show = (
+        items: Dish[],
+        restaurants: Record<string, string>,
+        constraints: Rules,
+        servings: number,
+        replace?: string,
+      ) => {
+        state.focus = focusOn(items, restaurants, constraints, servings);
+        state.choices = items;
+        state.constraints = constraints;
+        state.servings = servings;
+        state.choiceVersion = c.version;
+        state.replace = replace;
+        send("choices", {
+          items,
+          quantity: servings,
+          restaurants,
+          replacement: !!replace,
+        });
+      };
+      const vegan = c.preferences?.diet === "vegan" || hard.diet === "vegan";
+      const discovery = await discover(s, c, focus, hard, {
+        search: (filters) => call("search_restaurants", filters),
+        menu: (restaurant_id, filters) =>
+          call("get_menu", { restaurant_id, filters }),
+        show,
+      });
+      if (discovery) return discovery;
+      const proposal = await plan(prompt, hard, (data) => send("usage", data), {
+        recent: work.history,
+        restrictions: c.constraints,
+        preferences: c.preferences,
+        cart: c.items.map((i) => ({ dish: i.dish.name, quantity: i.quantity })),
+        total: c.total,
+        restaurant: focus?.name ?? c.restaurant_name,
+        dishes: focus?.dishes.slice(0, 5).map((d) => d.name),
+      });
+      if (!proposal) {
+        if (
+          /\b(?:surprise|anything|whatever|not sure|something nice)\b/.test(s)
+        )
+          return "Would you prefer something comforting, crunchy or quick?";
+        return "What dish or cuisine are you in the mood for?";
+      }
       const f = proposal.filters;
       const queryRules = rules.parse(
         Object.fromEntries(Object.entries(f).filter(([k]) => k in rules.shape)),
@@ -411,6 +519,8 @@ export async function chat(actor: Actor, raw: unknown) {
         f.quantity ?? 1,
         Math.min(c.budget, f.max_total ?? c.budget) - c.total,
       );
+      if (!choices.length && vegan)
+        return "I couldn’t find verified vegan dishes that match. Would you like to review your preferences?";
       if (!choices.length)
         return `I can’t find an eligible match${f.restaurant ? " at " + f.restaurant : " in your city"}${f.query ? " for " + f.query : ""} within ₹${Math.min(c.budget, f.max_total ?? c.budget)} and your restrictions.${(f.quantity ?? 1) > 5 ? " Totals over ₹2,000 need two approvals." : ""} Would you like another dish?`;
       const d =
@@ -437,20 +547,22 @@ export async function chat(actor: Actor, raw: unknown) {
               b.rating - a.rating ||
               Number(meal.match.test(b.name)) - Number(meal.match.test(a.name)),
           );
-        state.choices = choices.slice(0, 3);
-        state.constraints = queryRules;
-        state.servings = f.quantity;
-        state.choiceVersion = c.version;
-        send("choices", {
-          items: state.choices,
-          quantity: f.quantity,
-          restaurants: Object.fromEntries(
+        const picks = choices.slice(0, 3);
+        show(
+          picks,
+          Object.fromEntries(
             result.restaurants.map((r) => [r.restaurant_id, r.name]),
           ),
-        });
-        return meal
-          ? `${meal.name} ideas for this time in India. Which one would you like?`
-          : "Which one would you like?";
+          queryRules,
+          f.quantity ?? 1,
+        );
+        return present(
+          picks,
+          c.preferences?.tone,
+          meal
+            ? meal.name + " ideas for this time in India"
+            : "Here are my picks",
+        );
       }
       return edit({
         dish_id: d.dish_id,
@@ -472,7 +584,9 @@ export async function chat(actor: Actor, raw: unknown) {
       const available = await client.listTools();
       check(
         Object.keys(inputs).every((t) =>
-          available.tools.some((v) => v.name === t && v.outputSchema),
+          available.tools.some(
+            (v) => v.name === t && v.inputSchema && v.outputSchema,
+          ),
         ),
         "DISCOVERY",
       );

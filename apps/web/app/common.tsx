@@ -16,6 +16,7 @@ export type Turn = {
   reply: string;
   tools: Activity[];
   choices?: Dish[];
+  replacement?: boolean;
   names?: Record<string, string>;
   quantity?: number;
   preview?: Preview;
@@ -36,6 +37,7 @@ export type Activity = {
 };
 export const diets = {
   veg: "Vegetarian",
+  vegan: "Vegan",
   jain: "Jain",
   eggetarian: "Eggetarian",
   nonveg: "Non-vegetarian",

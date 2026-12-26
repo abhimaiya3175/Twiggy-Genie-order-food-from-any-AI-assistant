@@ -17,6 +17,8 @@ export function DishCard({
   dish: d,
   restaurant,
   servings = 1,
+  inChat = false,
+  replacement = false,
   disabled,
   add,
   count,
@@ -24,6 +26,8 @@ export function DishCard({
   dish: Dish;
   restaurant?: string;
   servings?: number;
+  inChat?: boolean;
+  replacement?: boolean;
   disabled: boolean;
   add: () => void;
   count?: number;
@@ -62,12 +66,29 @@ export function DishCard({
         <button
           disabled={disabled}
           aria-label={
-            "Add " + servings + " × " + d.name + " from " + restaurant
+            (replacement
+              ? "Replace with "
+              : inChat
+                ? "Add to cart · "
+                : "Add ") +
+            servings +
+            " × " +
+            d.name +
+            " from " +
+            restaurant
           }
           onClick={add}
         >
-          <Plus />
-          {servings > 1 ? servings + " ×" : "Add"}
+          {!replacement && <Plus />}
+          {replacement
+            ? "Replace dish"
+            : inChat
+              ? servings > 1
+                ? "Add " + servings + " to cart"
+                : "Add to cart"
+              : servings > 1
+                ? servings + " ×"
+                : "Add"}
         </button>
         {!!count && <small>{count} in cart</small>}
       </div>

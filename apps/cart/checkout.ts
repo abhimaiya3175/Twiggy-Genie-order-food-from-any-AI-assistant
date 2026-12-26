@@ -82,7 +82,7 @@ async function cart(db: DB, u: User) {
   const p = u.profile,
     ids = Object.keys(u.lines);
   const rules = merge(
-    { diet: p.diet, exclude_allergens: p.allergens, max_total: p.budget },
+    { exclude_allergens: p.allergens, max_total: p.budget },
     u.rules,
   );
   const rows = await catalog(db, p, undefined, ids);
@@ -93,8 +93,11 @@ async function cart(db: DB, u: User) {
   const items = rows.map(({ r, d }) => {
     if (!r.is_open) problems.add("CLOSED");
     const l = u.lines[d.dish_id],
-      error = issue(d, merge(rules, l));
+      // Evaluate the saved diet separately so a newly incompatible cart
+      // stays readable and removable after changing the profile.
+      error = issue(d, { diet: p.diet }) ?? issue(d, merge(rules, l));
     if (error) problems.add(error);
+    if (d.spice_level > (p.spice_limit ?? 5)) problems.add("SPICE");
     return {
       dish: d,
       quantity: l.quantity,
@@ -203,6 +206,7 @@ async function suggestUsual(db: DB, u: User, extra?: Rules) {
     if (
       match?.r.is_open &&
       !issue(match.d, eligible) &&
+      match.d.spice_level <= (u.profile.spice_limit ?? 5) &&
       match.d.price * quantity <= eligible.max_total!
     )
       return { lines: { [id]: { quantity } }, rules };
@@ -238,7 +242,15 @@ async function run(
       ranks,
     );
   }
-  if (t === "view_cart") return (await cart(db, u)).cart;
+  if (t === "view_cart") {
+    const current = (await cart(db, u)).cart;
+    if (a.kind !== "delegate") return current;
+    const { city, diet, budget, allergens, spice_limit, tone } = u.profile;
+    return {
+      ...current,
+      preferences: { city, diet, budget, allergens, spice_limit, tone },
+    };
+  }
   if (t === "track_order" || t === "cancel_order") {
     const { order_id } = inputs[t].parse(raw);
     const args = [uid, order_id];

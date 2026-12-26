@@ -13,7 +13,7 @@ export const canonical = (s: string) =>
   Object.keys(centres).find((c) => norm(c) === norm(s)) ??
   (norm(s) === "bangalore" ? "Bengaluru" : s);
 const city = z.enum(Object.keys(centres) as (keyof typeof centres)[]),
-  diet = z.enum(["veg", "jain", "eggetarian", "nonveg"]),
+  diet = z.enum(["vegan", "veg", "jain", "eggetarian", "nonveg"]),
   int = z.int().positive(),
   money = int.max(100000),
   rating = z.number().min(0).max(5),
@@ -34,6 +34,8 @@ export const basic = z.strictObject({
   city: z.string().transform(canonical).pipe(city),
   budget: money.default(500),
   allergens,
+  spice_limit: spice.optional(),
+  tone: z.enum(["concise", "friendly", "foodie"]).optional(),
 });
 export const profile = basic.extend({
   lat: z.number().min(-90).max(90),
@@ -73,32 +75,62 @@ export const filters = rules.extend(
 );
 export type Filters = z.infer<typeof filters>;
 const write = {
-  expected_version: int.optional(),
+  expected_version: int
+    .optional()
+    .describe("Latest cart version from view_cart"),
   idempotency_key: key,
   constraints: rules.optional(),
 };
 export const inputs = {
-  search_restaurants: filters,
-  get_menu: z.strictObject({ restaurant_id: rid, filters: filters.optional() }),
+  search_restaurants: filters.describe(
+    "Filter open restaurants by city, venue, dish, diet, allergens, spice, INR total for the quantity and ETA in minutes.",
+  ),
+  get_menu: z.strictObject({
+    restaurant_id: rid.describe("Restaurant ID from search_restaurants"),
+    filters: filters
+      .optional()
+      .describe(
+        "Apply eligibility filters to this menu. Up to 25 dishes per page.",
+      ),
+  }),
   add_to_cart: z.strictObject({
     ...write,
-    action: z.enum(["add", "set", "remove", "replace", "clear"]).optional(),
+    action: z
+      .enum(["add", "set", "remove", "replace", "clear"])
+      .optional()
+      .describe(
+        "Default add. Set uses an absolute quantity, replace needs replacement_dish_id, clear takes no dish.",
+      ),
     dish_id: did.optional(),
     quantity: quantity.optional(),
     replacement_dish_id: did.optional(),
   }),
-  view_cart: z.strictObject({}),
+  view_cart: z
+    .strictObject({})
+    .describe("Read current cart and version. No arguments."),
   preview_order: z.strictObject({
     ...write,
-    usual: z.literal(true).optional(),
+    usual: z
+      .literal(true)
+      .optional()
+      .describe("Preview an opted-in usual order with an empty cart"),
   }),
   place_order: z.strictObject({
-    confirmation_id: id,
-    challenge_id: id.optional(),
+    confirmation_id: id.describe(
+      "Unexpired preview ID, only after user consent",
+    ),
+    challenge_id: id
+      .optional()
+      .describe("Required on second approval above INR 2000"),
     idempotency_key: key,
   }),
-  track_order: z.strictObject({ order_id: id }),
-  cancel_order: z.strictObject({ order_id: id, idempotency_key: key }),
+  track_order: z.strictObject({
+    order_id: id.describe("Owned order ID from place_order"),
+  }),
+  cancel_order: z.strictObject({
+    order_id: id.describe("Owned, cancellable order ID after confirmation"),
+    idempotency_key: key,
+  }),
 };
 export type Tool = keyof typeof inputs;
 export const restaurantSchema = z.object({
@@ -120,6 +152,7 @@ export const dishSchema = z.object({
   name: str,
   veg_type: z.enum(["veg", "egg", "nonveg"]),
   jain_friendly: z.boolean(),
+  vegan_verified: z.boolean().optional(),
   spice_level: spice,
   allergens: z.array(
     z.enum([
@@ -196,7 +229,7 @@ export const outputs = {
     dishes: z.array(dishSchema),
     orderable: z.boolean(),
   }),
-  view_cart: cart,
+  view_cart: cart.extend({ preferences: basic.optional() }),
   add_to_cart: cart,
   preview_order: z.object({
     confirmation_id: id,

@@ -34,7 +34,7 @@ import {
 } from "./common";
 import { Chat } from "./chat";
 import { Welcome, Settings } from "./profile";
-import { CartPanel, OrderCard, Orders } from "./checkout";
+import { CartPanel, OrderCard, Orders, Review } from "./checkout";
 import { Explore } from "./menu";
 import {
   type History,
@@ -46,6 +46,7 @@ import {
 const views = [
   ["Genie chat", Sparkles],
   ["Explore", Compass],
+  ["Cart", ShoppingBag],
   ["Orders", ReceiptText],
   ["Settings", Settings2],
 ] as const;
@@ -115,6 +116,7 @@ export default function Workspace({ hasSession }: { hasSession: boolean }) {
     [orders, setOrders] = useState<Order[]>([]);
   const [view, setView] = useState<View>("Genie chat"),
     [drawer, setDrawer] = useState(false),
+    [demo, setDemo] = useState(false),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [streaming, setStreaming] = useState(false);
@@ -145,6 +147,7 @@ export default function Workspace({ hasSession }: { hasSession: boolean }) {
     });
   }, []);
   function invalidate() {
+    setDemo(false);
     setPreview(undefined);
     setChoice(undefined);
   }
@@ -307,6 +310,9 @@ export default function Workspace({ hasSession }: { hasSession: boolean }) {
         address: f.address,
         allergens: data.getAll("allergens"),
         remember_usual: !!f.remember_usual,
+        ...(account
+          ? { spice_limit: Number(f.spice_limit), tone: f.tone }
+          : {}),
       };
       if (account) {
         const p = await api<Account>(
@@ -329,9 +335,11 @@ export default function Workspace({ hasSession }: { hasSession: boolean }) {
       }
     });
   }
-  const send: Send = (message, label) => {
+  const send: Send = (message, label) => submit(message, label, false);
+  const demoSend: Send = (message, label) => submit(message, label, true);
+  function submit(message: string, label: string | undefined, inCart: boolean) {
     if (!message.trim() || !cartId || locked.current) return;
-    open("Genie chat");
+    if (!inCart) open("Genie chat");
     const id = crypto.randomUUID();
     let turn = fresh(id, label ?? message);
     const incoming = turn;
@@ -362,12 +370,16 @@ export default function Workspace({ hasSession }: { hasSession: boolean }) {
         if (!turn.complete) throw new Problem("STREAM_INTERRUPTED");
         if (turn.preview) {
           setPreview(turn.preview);
+          if (inCart) setDemo(true);
           if (!turn.preview.usual) setCart(turn.preview.cart);
         }
         if (turn.choices) setChoice(id);
         const placed =
           turn.order &&
           turn.tools.some((t) => t.name === "place_order" && t.ok);
+        if (inCart && placed) open("Orders");
+        if (inCart && turn.notice && !turn.preview)
+          setError(explain(turn.notice));
         if (placed || turn.notice === "STALE_CART")
           setCart(await api<Cart>("cart"));
         if (
@@ -384,7 +396,7 @@ export default function Workspace({ hasSession }: { hasSession: boolean }) {
         setStreaming(false);
       }
     });
-  };
+  }
   const edit: Edit = (dish, n, add = false) =>
     void run(async () => {
       invalidate();
@@ -449,7 +461,20 @@ export default function Workspace({ hasSession }: { hasSession: boolean }) {
         cart={cart}
         edit={edit}
         busy={busy}
-        send={send}
+        send={view === "Cart" ? demoSend : send}
+        checkout={
+          view === "Cart"
+            ? () => {
+                if (
+                  preview?.second &&
+                  !preview.usual &&
+                  preview.cart.version === cart.version
+                )
+                  setDemo(true);
+                else demoSend("Preview", "Demo checkout");
+              }
+            : undefined
+        }
         preview={preview}
         review={() => {
           open("Genie chat");
@@ -509,6 +534,11 @@ export default function Workspace({ hasSession }: { hasSession: boolean }) {
               >
                 <Icon />
                 {name}
+                {name === "Cart" && (
+                  <span className="cart-count" aria-label={count + " items"}>
+                    {count}
+                  </span>
+                )}
               </button>
             ))}
           </nav>
@@ -528,7 +558,7 @@ export default function Workspace({ hasSession }: { hasSession: boolean }) {
           </button>
         </div>
       </header>
-      <div className="layout">
+      <div className={view === "Cart" ? "layout cart-view" : "layout"}>
         <div className="primary-view">
           {!drawer && notice}
           <div className="chat-slot" hidden={view !== "Genie chat"}>
@@ -556,6 +586,8 @@ export default function Workspace({ hasSession }: { hasSession: boolean }) {
                   busy={busy}
                   city={account.city}
                 />
+              ) : view === "Cart" ? (
+                <div className="stack cart-page">{panel}</div>
               ) : view === "Orders" ? (
                 <Orders orders={orders} {...actions} />
               ) : (
@@ -564,36 +596,54 @@ export default function Workspace({ hasSession }: { hasSession: boolean }) {
             </div>
           )}
         </div>
-        <aside aria-label="Cart and orders" className="stack">
-          {panel}
-        </aside>
+        {view !== "Cart" && (
+          <aside aria-label="Cart and orders" className="stack">
+            {panel}
+          </aside>
+        )}
       </div>
-      {(count > 0 ||
-        pending.length > 0 ||
-        preview ||
-        cart.constraints?.max_total) && (
-        <button
-          className="mobile-bar"
-          aria-label="Open cart and orders"
-          onClick={() => setDrawer(true)}
+      {demo && preview && (
+        <Dialog
+          title="Demo checkout"
+          close={() => {
+            if (!busy) demoSend("No", "Keep editing");
+          }}
         >
-          {barSource === pending[0] ? <Clock3 /> : <ShoppingBag />}
-          <span>
-            {countShown} {countShown === 1 ? "item" : "items"} ·{" "}
-            <span className="price">{money(barSource.total)}</span>
-          </span>
-          <span>
-            {preview?.second
-              ? "Second approval"
-              : preview
-                ? "Confirm in chat"
-                : pending.length
-                  ? statuses[pending[0].status]
-                  : "View cart"}
-          </span>
-          <ChevronUp />
-        </button>
+          <h2>Demo checkout</h2>
+          <p>
+            This is a simulated order. No payment will be taken and no food will
+            be delivered.
+          </p>
+          <Review preview={preview} busy={busy} send={demoSend} />
+        </Dialog>
       )}
+      {view !== "Cart" &&
+        (count > 0 ||
+          pending.length > 0 ||
+          preview ||
+          cart.constraints?.max_total) && (
+          <button
+            className="mobile-bar"
+            aria-label="Open cart and orders"
+            onClick={() => setDrawer(true)}
+          >
+            {barSource === pending[0] ? <Clock3 /> : <ShoppingBag />}
+            <span>
+              {countShown} {countShown === 1 ? "item" : "items"} ·{" "}
+              <span className="price">{money(barSource.total)}</span>
+            </span>
+            <span>
+              {preview?.second
+                ? "Second approval"
+                : preview
+                  ? "Confirm in chat"
+                  : pending.length
+                    ? statuses[pending[0].status]
+                    : "View cart"}
+            </span>
+            <ChevronUp />
+          </button>
+        )}
       {drawer && (
         <Dialog title="Cart and orders" sheet close={() => setDrawer(false)}>
           <div className="row">
