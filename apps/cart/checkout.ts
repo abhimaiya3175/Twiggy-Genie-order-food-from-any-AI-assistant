@@ -248,7 +248,21 @@ async function run(
     const { city, diet, budget, allergens, spice_limit, tone } = u.profile;
     return {
       ...current,
-      preferences: { city, diet, budget, allergens, spice_limit, tone },
+      preferences: {
+        city,
+        diet,
+        budget,
+        allergens,
+        spice_limit,
+        tone,
+        version: u.version,
+      },
+      latest_order_id: (
+        await db.query(
+          "select id from checkout.orders where uid=$1 order by placed desc,id desc limit 1",
+          [uid],
+        )
+      ).rows[0]?.id,
     };
   }
   if (t === "track_order" || t === "cancel_order") {

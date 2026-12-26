@@ -1,6 +1,13 @@
 import { z } from "zod";
 import { authenticate, password, verify, mint } from "../../lib/auth";
-import { basic, profile, centres, type Profile } from "../../lib/schema";
+import { fingerprint } from "../../lib/commerce";
+import {
+  basic,
+  profile,
+  centres,
+  preferencePatch,
+  type Profile,
+} from "../../lib/schema";
 
 import { pool, tx, check, origin, rate, Failure } from "../../lib/db";
 import { distance, exclusions } from "../../lib/policy";
@@ -127,14 +134,23 @@ export async function handle(
           });
     });
   }
-  const a = signed ?? (await authenticate(req)),
+  const a =
+      signed ??
+      (await authenticate(
+        req,
+        route === "PATCH profile" && req.headers.has("authorization"),
+      )),
     uid = a.uid,
     session = a.kind === "session";
   if (session && method !== "GET")
     check(req.headers.get("origin") === origin(), "ORIGIN", 403);
 
   if (path.startsWith("auth/") || path === "profile")
-    check(session, "SESSION_REQUIRED", 403);
+    check(
+      session || (a.kind === "delegate" && route === "PATCH profile"),
+      "SESSION_REQUIRED",
+      403,
+    );
   if (route === "POST auth/logout") {
     await pool.query("delete from identity.tokens where id=$1", [a.id]);
     return new Response(null, {
@@ -179,7 +195,32 @@ export async function handle(
         )
       ).rows[0];
       if (method === "PATCH") {
-        const { expected_version, ...rest } = body;
+        let patch = body;
+        if (a.kind === "delegate") {
+          const scoped = preferencePatch.parse(body);
+          // The short-lived token authorizes this exact change at this version only.
+          const permitted = await db.query(
+            "select 1 from identity.tokens where id=$1 and uid=$2 and kind='delegate' and context=$3 and permit=$4 and expires>clock_timestamp()",
+            [
+              a.id,
+              uid,
+              a.context,
+              fingerprint(["update_user_preferences", scoped]),
+            ],
+          );
+          check(permitted.rowCount, "NOT_PERMITTED", 403);
+          const { city } = scoped.changes;
+          const pin =
+            city && city !== u.profile.city
+              ? { lat: centres[city][0], lng: centres[city][1] }
+              : {};
+          patch = {
+            expected_version: scoped.expected_version,
+            ...scoped.changes,
+            ...pin,
+          };
+        }
+        const { expected_version, ...rest } = patch;
         check(expected_version === u.version, "STALE_PROFILE");
         check(Object.keys(rest).length, "EMPTY_PATCH", 422);
         const updated = validate(profile.parse({ ...u.profile, ...rest }));
@@ -203,6 +244,18 @@ export async function handle(
           "update checkout.previews set void=true where uid=$1 and not used",
           [uid],
         );
+      }
+      if (a.kind === "delegate") {
+        const { city, diet, budget, allergens, spice_limit, tone } = u.profile;
+        return ok({
+          city,
+          diet,
+          budget,
+          allergens,
+          spice_limit,
+          tone,
+          version: u.version,
+        });
       }
       return ok({ ...u.profile, version: u.version, location_source: "pin" });
     });

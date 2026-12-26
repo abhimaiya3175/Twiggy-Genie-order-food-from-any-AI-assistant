@@ -101,6 +101,9 @@ function Fields({ profile: p }: { profile?: Account }) {
         required
         defaultValue={p?.budget ?? 500}
       />
+      {p?.budget === 100000 && (
+        <small>No personal cap · App maximum ₹1,00,000</small>
+      )}
     </label>
   );
   const food = (

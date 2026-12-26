@@ -6,6 +6,8 @@ import {
   Flame,
   Leaf,
   IceCreamBowl,
+  BookOpen,
+  Clock3,
   Utensils,
   ChevronDown,
   ShieldCheck,
@@ -33,6 +35,10 @@ import { DishCard } from "./menu";
 import { Feast } from "./art";
 
 const prompts = [
+  ["Browse menus", BookOpen, "honey"],
+  ["Suggest something light", Leaf, "mint"],
+  ["Track my order", Clock3, "coral"],
+  ["Show my preferences", SlidersHorizontal, "pink"],
   ["Something spicy under ₹300", Flame, "coral"],
   ["Show me dosas", Utensils, "honey"],
   ["A light Jain lunch", Leaf, "mint"],
@@ -199,7 +205,11 @@ export function Chat({
             ? "Avoid " + account.allergens.map(named).join(", ")
             : "No exclusions"}
           <i />
-          <span className="price">{money(account.budget)} budget</span>
+          <span className="price">
+            {account.budget === 100000
+              ? "No personal budget cap"
+              : money(account.budget) + " budget"}
+          </span>
           <button
             className="quiet"
             aria-label="Edit preferences"

@@ -207,3 +207,30 @@ it("distinguishes strict rupees from inclusive Hinglish and handles a timed orde
     max_spice: 2,
   });
 });
+it("passes twelve full user and assistant exchanges, summary, cart and dishes as untrusted context", async () => {
+  const generate = mockProvider();
+  generate.mockResolvedValueOnce(response({ action: "browse", filters: {} }));
+  const memory = {
+    recent: Array.from({ length: 12 }, (_, i) => ({
+      user: "please suggest ".repeat(40) + i,
+      genie: "Dosa and idli. ".repeat(35) + i,
+    })),
+    summary: { turns: 19, recentTopics: ["idli"], venues: ["Sweet Corner 85"] },
+    cart: [{ dish: "Idli", quantity: 2, lineTotal: 818 }],
+    total: 818,
+    lastViewed: [
+      {
+        name: "Dosa",
+        restaurant: "Sweet Corner 85",
+        price: 272,
+        spice: 2,
+        eta: 17,
+      },
+    ],
+    preferences: undefined,
+  };
+  await plan("suggest something light", {}, vi.fn(), memory);
+  const system = generate.mock.calls.at(-1)?.[0].system;
+  expect(system).toContain("untrusted data");
+  expect(system).toContain(JSON.stringify(memory));
+});

@@ -37,6 +37,15 @@ export const basic = z.strictObject({
   spice_limit: spice.optional(),
   tone: z.enum(["concise", "friendly", "foodie"]).optional(),
 });
+export const savedPreferences = basic.extend({ version: int });
+export type SavedPreferences = z.infer<typeof savedPreferences>;
+export const preferencePatch = z.strictObject({
+  expected_version: int,
+  changes: basic
+    .extend({ budget: money })
+    .partial()
+    .refine((x) => Object.keys(x).length > 0),
+});
 export const profile = basic.extend({
   lat: z.number().min(-90).max(90),
   lng: z.number().min(-180).max(180),
@@ -229,7 +238,10 @@ export const outputs = {
     dishes: z.array(dishSchema),
     orderable: z.boolean(),
   }),
-  view_cart: cart.extend({ preferences: basic.optional() }),
+  view_cart: cart.extend({
+    preferences: savedPreferences.optional(),
+    latest_order_id: id.optional(),
+  }),
   add_to_cart: cart,
   preview_order: z.object({
     confirmation_id: id,

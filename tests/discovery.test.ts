@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { base, user, request } from "./client";
 import type { Dish } from "../lib/schema";
 
-function conversation(token: string) {
+function conversation(token: string, sessionId?: string) {
   let conversation_id: string | undefined;
   return async (message: string) => {
     const response = await fetch(base + "/api/chat", {
@@ -13,7 +13,7 @@ function conversation(token: string) {
       },
       body: JSON.stringify({
         message,
-        conversation_id,
+        ...(sessionId ? { sessionId } : { conversation_id }),
         client_turn_id: crypto.randomUUID(),
       }),
     });
@@ -122,3 +122,111 @@ it("enforces profile spice and verified vegan requirements for direct and delega
     expect((await request("cart", token)).data.items).toEqual([]);
   }
 }, 20000);
+it("persists chat preferences through identity, protects exclusions and voids pending checkout", async () => {
+  const token = await user(800);
+  const ask = conversation(token);
+  const show = await ask("show my preferences");
+  expect(show.reply.message).toContain("peanut");
+  const saved = await ask("remember I'm allergic to dairy");
+  expect(saved.preferences).toMatchObject({
+    allergens: ["dairy", "peanut"],
+    version: 2,
+  });
+  expect(JSON.stringify(saved.preferences)).not.toMatch(
+    /address|lat|lng|token/i,
+  );
+  const oneOff = await ask("something under ₹200 right now");
+  expect(oneOff.preferences).toBeUndefined();
+  expect(oneOff.preview).toBeUndefined();
+  const prefs = await ask("set my default budget to ₹300");
+  expect(prefs.preferences.budget).toBe(300);
+  expect(prefs.cart.budget).toBe(300);
+  const pending = await ask("order D2114");
+  expect(pending.preview.total).toBe(272);
+  const blocked = await ask("set my default city to Mumbai");
+  expect(blocked.notice.code).toBe("CLEAR_CART_BEFORE_CHANGING_CITY");
+  expect(blocked.preferences).toBeUndefined();
+  const changed = await ask("set my spice level to 1");
+  expect(changed.cart.can_preview).toBe(false);
+  expect(changed.cart.issues).toContain("SPICE");
+  expect((await ask("yes")).order).toBeUndefined();
+  await ask("clear cart");
+  const moved = await ask("change my city to Mumbai");
+  expect(moved.preferences.city).toBe("Mumbai");
+  expect(
+    (await conversation(token)("what are my settings?")).reply.message,
+  ).toContain("Mumbai");
+  const reset = await ask("reset my preferences");
+  expect(reset.preferences).toMatchObject({
+    budget: 500,
+    spice_limit: 5,
+    tone: "friendly",
+    allergens: ["dairy", "peanut"],
+  });
+  expect((await request("orders", token)).data.orders).toHaveLength(0);
+}, 30000);
+it("answers advisory prompts with eligible options without creating a cart or approval", async () => {
+  const token = await user(900);
+  const ask = conversation(token);
+  const reply = await ask("something light for a rainy evening");
+  expect(reply.reply.message).toMatch(/rainy evening/i);
+  expect(reply.choices.items.length).toBeGreaterThan(0);
+  expect(reply.tools).not.toContain("add_to_cart");
+  expect(reply.preview).toBeUndefined();
+  const q = await ask("What is a dosa?");
+  expect(q.reply.message).toMatch(/crepe/);
+  expect((await request("cart", token)).data.total).toBe(0);
+}, 15000);
+it("recalls earlier food topics beyond twelve turns and isolates chat sessions", async () => {
+  const token = await user(900);
+  const start = await conversation(token)("Show the menu for Sweet Corner 85");
+  const sessionId = start.conversation.sessionId;
+  expect(sessionId).toBe(start.conversation.conversation_id);
+  const ask = conversation(token, sessionId);
+  for (let n = 0; n < 12; n++) await ask("hello");
+  const long =
+    "What is a dosa? " +
+    "I love cooking. ".repeat(32) +
+    "Especially on Sundays.";
+  await ask(long);
+  const recap = await ask("What did we discuss earlier?");
+  expect(recap.reply.message).toContain("Sweet Corner 85");
+  expect(recap.reply.message).toContain("Especially on Sundays.");
+  expect((await ask("show their menu")).tools).toContain("get_menu");
+  const other = await conversation(token)("What did we discuss earlier?");
+  expect(other.reply.message).not.toContain("Sweet Corner 85");
+  const restored = await request("chat/" + sessionId, token);
+  expect(restored.data.sessionId).toBe(sessionId);
+  expect(restored.data.turns).toHaveLength(16);
+  expect((await request("chat/" + sessionId, await user())).status).toBe(404);
+}, 30000);
+it("keeps spice comparisons read-only even when a cart line could be swapped", async () => {
+  const token = await user(2000);
+  const ask = conversation(token);
+  const before = await ask("order D2114");
+  expect(before.preview.total).toBe(272);
+  const comparison = await ask("Which is less spicy, dosa or idli?");
+  expect(comparison.reply.message).toMatch(/milder|same spice level/);
+  expect(comparison.tools).not.toContain("add_to_cart");
+  expect(comparison.preview).toBeUndefined();
+  expect((await request("cart", token)).data.items).toEqual(
+    before.preview.cart.items,
+  );
+}, 15000);
+
+it("rejects profile edits using an ordinary eval bearer outside a delegated chat action", async () => {
+  const token = await user(900);
+  const response = await fetch(base + "/api/profile", {
+    method: "PATCH",
+    headers: {
+      authorization: "Bearer " + token,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      expected_version: 1,
+      changes: { budget: 100000, allergens: [] },
+    }),
+  });
+  expect(response.status).toBe(403);
+  expect((await request("cart", token)).data.budget).toBe(900);
+});

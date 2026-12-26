@@ -2,7 +2,20 @@ import {
   Client,
   StreamableHTTPClientTransport,
 } from "@modelcontextprotocol/client";
-import { orchestrate, type TurnResult } from "./graph";
+import {
+  preferenceIntent,
+  changesFor,
+  update_user_preferences,
+  describe,
+} from "./preferences";
+import {
+  summarize,
+  foodQuestion,
+  isAdvice,
+  recommendation,
+  type Summary,
+} from "./advice";
+import { orchestrate, type TurnResult, type Route } from "./graph";
 import { discover, focusOn, present, type Focus } from "./discovery";
 import { endpoint } from "../../packages/config";
 import { randomUUID } from "node:crypto";
@@ -33,10 +46,12 @@ const input = z.strictObject({
   message: z.string().trim().min(1).max(2000),
   client_turn_id: z.uuid(),
   conversation_id: z.uuid().optional(),
+  sessionId: z.uuid().optional(),
   preview_ref: z.uuid().optional(),
 });
 type State = {
   focus?: Focus;
+  summary?: Summary;
   pending?: { id: string; ref: string; challenge?: string; total: number };
   order?: string;
   choices?: Dish[];
@@ -52,8 +67,13 @@ const approved = /^(yes|confirm|haan|yes please|place order)[.!]*$/;
 export async function chat(actor: Actor, raw: unknown) {
   const x = input.parse(raw),
     uid = actor.uid,
-    id = x.conversation_id || randomUUID(),
+    id = x.conversation_id || x.sessionId || randomUUID(),
     turn = x.client_turn_id;
+  check(
+    !x.sessionId || !x.conversation_id || x.sessionId === x.conversation_id,
+    "INVALID_INPUT",
+    422,
+  );
   const work = await tx(async (db) => {
     await db.query("select id from checkout.users where id=$1 for update", [
       uid,
@@ -69,7 +89,7 @@ export async function chat(actor: Actor, raw: unknown) {
       check(prev.events, "TURN_BUSY");
       return { replay: prev.events as Event[] };
     }
-    if (!x.conversation_id)
+    if (!x.conversation_id && !x.sessionId)
       await db.query("insert into agent.chats(id,uid) values($1,$2)", [
         id,
         uid,
@@ -92,16 +112,16 @@ export async function chat(actor: Actor, raw: unknown) {
       [uid, turn, id, fingerprint(x)],
     );
     const recent = await db.query(
-      "select events from agent.turns where uid=$1 and chat=$2 and events is not null order by created desc limit 4",
+      "select events from agent.turns where uid=$1 and chat=$2 and events is not null order by created desc limit 12",
       [uid, id],
     );
     const history = recent.rows.reverse().map(({ events }) => ({
       user: String(
         events.find((e: Event) => e.name === "prompt")?.data.text ?? "",
-      ).slice(0, 350),
+      ),
       genie: String(
         events.find((e: Event) => e.name === "reply")?.data.message ?? "",
-      ).slice(0, 350),
+      ),
     }));
     return { delegated, state: row.state as State, history };
   });
@@ -117,7 +137,7 @@ export async function chat(actor: Actor, raw: unknown) {
       events.push({ name, data });
       emit(name, data);
     };
-    send("conversation", { conversation_id: id });
+    send("conversation", { conversation_id: id, sessionId: id });
     const prompt = x.message.replace(
       /\b(?:bearer\s+\S+|[\w-]{32,}|[\w.+-]+@[\w.-]+)\b/gi,
       "[hidden]",
@@ -232,11 +252,38 @@ export async function chat(actor: Actor, raw: unknown) {
       send("preview", { ...p, preview_ref: state.pending.ref, usual: !!usual });
       return `${usual ? "Your usual at" : "Review"} ${p.restaurant_name} · ₹${p.total} · ${p.eta_minutes} min.${p.requires_second_confirmation ? " Two approvals required." : ""} ${state.hinglish ? "Simulated order karein? Haan / Nahi" : "Place this simulated order?"}`;
     };
-    const processTurn = async (): Promise<TurnResult> => {
+    const preference = preferenceIntent(x.message);
+    const processTurn = async (route: Route): Promise<TurnResult> => {
       const s = normalizeRequest(x.message),
         pending = state.pending;
       state.hinglish =
         /\b(haan|nahi|teekha|bina|dikhao|ke andar|do plate)\b/i.test(x.message);
+      const c = await call("view_cart", {});
+      // Keep private session context in the turn closure, outside graph checkpoints.
+      const focus = state.focus;
+      const memory = {
+        recent: work.history,
+        summary: state.summary,
+        cartRestaurant: c.restaurant_name,
+        budget: c.budget,
+        lastViewed: focus?.dishes.map((d) => ({
+          name: d.name,
+          restaurant: focus.names?.[d.restaurant_id] ?? focus.name,
+          price: d.price,
+          spice: d.spice_level,
+          eta: d.eta_minutes,
+        })),
+        restrictions: c.constraints,
+        preferences: c.preferences,
+        cart: c.items.map((i) => ({
+          dish: i.dish.name,
+          quantity: i.quantity,
+          lineTotal: i.line_total,
+        })),
+        total: c.total,
+        restaurant: focus?.name ?? c.restaurant_name,
+        dishes: focus?.dishes.map((d) => d.name),
+      };
       const cancelling = state.cancel;
       delete state.cancel;
       if (approved.test(norm(x.message))) {
@@ -275,7 +322,7 @@ export async function chat(actor: Actor, raw: unknown) {
         /^(track|status|cancel)(?: my)?(?: order)?(?: ([a-f0-9-]{36}))?[.!]*$/,
       );
       if (tracking) {
-        const order_id = tracking[2] || state.order;
+        const order_id = tracking[2] || state.order || c.latest_order_id;
         if (!order_id) return "Which order? Choose it in your order history.";
         const o = await call("track_order", { order_id });
         send("order", o);
@@ -285,7 +332,31 @@ export async function chat(actor: Actor, raw: unknown) {
         }
         return "Order status: " + o.status.replaceAll("_", " ");
       }
-      const c = await call("view_cart", {});
+      if (route === "preferences" && preference) {
+        check(c.preferences, "SERVICE_UNAVAILABLE");
+        if (preference.kind === "invalid")
+          return "I couldn’t save that change. Try a supported city, listed allergen, diet, spice from 0 to 5, whole-rupee budget or chatbot tone.";
+        const patch = changesFor(preference, c.preferences);
+        if (!patch) return describe(c.preferences);
+        const saved = await update_user_preferences(patch, delegated, deadline);
+        delete state.focus;
+        delete state.choices;
+        delete state.replace;
+        delete state.constraints;
+        delete state.servings;
+        delete state.choiceVersion;
+        send("preferences", saved);
+        await call("view_cart", {});
+        return (
+          describe(saved, patch.changes) +
+          (saved.city !== c.preferences.city
+            ? " I moved your delivery pin to the city centre. Review your address in Settings."
+            : "") +
+          (preference.kind === "reset"
+            ? " I kept your delivery location, excluded allergens and any Jain or vegan requirements."
+            : "")
+        );
+      }
       const write = {
         expected_version: c.version,
         idempotency_key: turn + ":edit",
@@ -298,6 +369,10 @@ export async function chat(actor: Actor, raw: unknown) {
         return "Hi! I can show local menus, compare dishes or find something that fits your budget. What are you craving?";
       if (/^(thanks|thank you|shukriya)[!.]*$/.test(s))
         return "You’re welcome! Enjoy your meal.";
+      if (route === "advice") {
+        const answer = foodQuestion(s, focus, memory);
+        if (answer) return answer;
+      }
       const replacement = s.match(/^replace with (d\d{4})$/)?.[1];
       const selection = replacement ?? s.match(/^add (d\d{4})$/)?.[1];
       const ordinal = s.match(
@@ -399,11 +474,16 @@ export async function chat(actor: Actor, raw: unknown) {
           constraints: saved.constraints,
         });
       }
-      if (/\b(?:swap|replace)\b/.test(s) && !/less spicy/.test(s))
+      if (
+        route === "request" &&
+        /\b(?:swap|replace)\b/.test(s) &&
+        !/less spicy/.test(s)
+      )
         return "Which dish should I replace, and should I look for a milder option?";
       if (
-        followup ||
-        /\b(make (it|that)|swap|replace|remove|less spicy)\b/.test(s)
+        route === "request" &&
+        (followup ||
+          /\b(make (it|that)|swap|replace|remove|less spicy)\b/.test(s))
       ) {
         const target = c.items.filter(
           (i) =>
@@ -458,11 +538,12 @@ export async function chat(actor: Actor, raw: unknown) {
         return edit({ action: "set", dish_id, quantity: n });
       }
       if (/\busual\b/.test(s)) {
+        if (route === "advice")
+          return "Your usual comes from a past delivery that still fits your saved settings. Say “my usual” to review it before confirming.";
         if (c.items.length)
           return "Your cart already has food. Clear it before requesting your usual?";
         return preview(c.version, hard, true);
       }
-      const focus = state.focus;
       const show = (
         items: Dish[],
         restaurants: Record<string, string>,
@@ -491,16 +572,15 @@ export async function chat(actor: Actor, raw: unknown) {
         show,
       });
       if (discovery) return discovery;
-      const proposal = await plan(prompt, hard, (data) => send("usage", data), {
-        recent: work.history,
-        restrictions: c.constraints,
-        preferences: c.preferences,
-        cart: c.items.map((i) => ({ dish: i.dish.name, quantity: i.quantity })),
-        total: c.total,
-        restaurant: focus?.name ?? c.restaurant_name,
-        dishes: focus?.dishes.slice(0, 5).map((d) => d.name),
-      });
+      const proposal = await plan(
+        prompt,
+        hard,
+        (data) => send("usage", data),
+        memory,
+      );
       if (!proposal) {
+        if (route === "advice")
+          return "I can suggest something warm and comforting, compare two dishes or check a local menu. What sounds good?";
         if (
           /\b(?:surprise|anything|whatever|not sure|something nice)\b/.test(s)
         )
@@ -532,7 +612,7 @@ export async function chat(actor: Actor, raw: unknown) {
                 r.restaurant_id === d.restaurant_id && r.cuisine === "Desserts",
             ),
         ) ?? choices[0];
-      if (proposal.browse) {
+      if (proposal.browse || route === "advice") {
         const meal =
           !proposal.preference &&
           !f.query &&
@@ -556,6 +636,8 @@ export async function chat(actor: Actor, raw: unknown) {
           queryRules,
           f.quantity ?? 1,
         );
+        if (route === "advice" && !meal)
+          return recommendation(s, picks, c.preferences?.tone);
         return present(
           picks,
           c.preferences?.tone,
@@ -602,7 +684,13 @@ export async function chat(actor: Actor, raw: unknown) {
             turn,
             approve,
             ref: x.preview_ref,
-            intent: /^(track|status)/.test(s) ? "track" : "request",
+            intent: preference
+              ? "preferences"
+              : /^(track|status)/.test(s)
+                ? "track"
+                : isAdvice(s)
+                  ? "advice"
+                  : "request",
           },
           processTurn,
           preview,
@@ -618,14 +706,27 @@ export async function chat(actor: Actor, raw: unknown) {
       const code = e instanceof Failure ? e.code : "TOOL_FAILED";
       send("notice", { code });
       message =
-        code === "MEMORY_DISABLED" || code === "NO_ELIGIBLE_USUAL"
-          ? "I need memory enabled and a past delivery that fits your preferences. What would you like instead?"
-          : code === "SECOND_CONFIRMATION_REQUIRED"
-            ? `₹${state.pending?.total} is over ₹2,000. Confirm this total a second time?`
-            : `I stopped (${code.replaceAll("_", " ").toLowerCase()}). Check the cart and orders before retrying.`;
+        code === "CLEAR_CART_BEFORE_CHANGING_CITY"
+          ? "Clear your cart before changing your saved city. Your city hasn’t changed."
+          : code === "STALE_PROFILE"
+            ? "Your settings changed elsewhere. Please check the latest settings before trying again."
+            : code === "MEMORY_DISABLED" || code === "NO_ELIGIBLE_USUAL"
+              ? "I need memory enabled and a past delivery that fits your preferences. What would you like instead?"
+              : code === "SECOND_CONFIRMATION_REQUIRED"
+                ? `₹${state.pending?.total} is over ₹2,000. Confirm this total a second time?`
+                : `I stopped (${code.replaceAll("_", " ").toLowerCase()}). Check the cart and orders before retrying.`;
     } finally {
       await client.close().catch(() => {});
     }
+    const last = events.findLast(
+      (e) => e.name === "tool_end" && "ok" in e.data && e.data.ok,
+    );
+    state.summary = summarize(
+      state.summary,
+      normalizeRequest(prompt),
+      state.focus,
+      last && "name" in last.data ? String(last.data.name) : undefined,
+    );
     const chunks = message.match(/.{1,38}(?:\s|$)|\S+\s*/gu) ?? [message];
     for (const text of chunks) events.push({ name: "delta", data: { text } });
     events.push({ name: "reply", data: { message } });

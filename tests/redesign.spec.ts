@@ -310,3 +310,47 @@ test("chat menu survives reload and cart checkout requires separate demo approva
   await expect(page.locator(".scroll article progress")).toBeVisible();
   await expect(tab).toContainText("0");
 });
+test("chat updates sync immediately with Settings and the same thread survives refresh", async ({
+  page,
+}) => {
+  await screen(page, 390);
+  await signup(page);
+  for (const label of [
+    "Browse menus",
+    "Suggest something light",
+    "Track my order",
+    "Show my preferences",
+  ]) {
+    await expect(button(page, label)).toBeVisible();
+  }
+  await send(page, "set my default budget to ₹300");
+  await expect(page.locator(".profile-line")).toContainText("₹300 budget");
+  await send(page, "remember I'm allergic to peanuts");
+  await send(page, "set my spice preference to mild");
+  await send(page, "be concise");
+  await send(page, "set my city to Pune");
+  await send(page, "something under ₹200 right now");
+  await button(page, "Settings").click();
+  await expect(page.getByLabel("Budget")).toHaveValue("300");
+  await expect(page.getByLabel("Maximum spice level")).toHaveValue("2");
+  await expect(page.getByLabel("Chatbot tone")).toHaveValue("concise");
+  await expect(page.locator('select[name="city"]')).toHaveValue("Pune");
+  await expect(page.locator('input[value="peanut"]')).toBeChecked();
+  await page.getByLabel("Budget").fill("700");
+  await button(page, "Save preferences").click();
+  await send(page, "Show my preferences");
+  await expect(page.locator(".answer").last()).toContainText("₹700");
+  await page.reload();
+  await expect(page.locator(".mine").first()).toHaveText(
+    "set my default budget to ₹300",
+  );
+  await expect(page.locator(".answer").last()).toContainText("₹700");
+  await send(page, "clear my budget limit");
+  await expect(page.locator(".profile-line")).toContainText(
+    "No personal budget cap",
+  );
+  await send(page, "reset my preferences");
+  await expect(page.locator(".profile-line")).toContainText("₹500 budget");
+  await expect(page.locator(".profile-line")).toContainText("Peanut");
+  await geometry(page);
+});

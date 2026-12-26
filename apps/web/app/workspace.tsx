@@ -32,6 +32,7 @@ import {
   type Edit,
   type Send,
 } from "./common";
+import { centres } from "../../../packages/contracts";
 import { Chat } from "./chat";
 import { Welcome, Settings } from "./profile";
 import { CartPanel, OrderCard, Orders, Review } from "./checkout";
@@ -291,6 +292,7 @@ export default function Workspace({ hasSession }: { hasSession: boolean }) {
             else location.reload();
           }),
           recent().then((o) => setOrders(o.orders)),
+          api<Account>("profile").then(setAccount),
         ]);
       }
     } finally {
@@ -345,20 +347,38 @@ export default function Workspace({ hasSession }: { hasSession: boolean }) {
     const incoming = turn;
     setTurns((old) => [...old, incoming]);
     void run(async () => {
-      invalidate();
+      // Keep the modal locked until the server finishes the previous decision.
+      const deciding = inCart && demo;
+      if (!deciding) invalidate();
       setStreaming(true);
       try {
         await streamTurn(
           {
             conversation_id: chat,
+            sessionId: chat,
             client_turn_id: id,
             message,
             preview_ref: preview?.preview_ref,
           },
           (e) => {
             if (e.name === "conversation") {
-              setChat(e.data.conversation_id);
-              thread(cartId, e.data.conversation_id);
+              const sessionId = e.data.sessionId ?? e.data.conversation_id;
+              setChat(sessionId);
+              thread(cartId, sessionId);
+            }
+            if (e.name === "preferences") {
+              const saved = e.data;
+              setAccount((previous) => {
+                if (!previous || previous.version > saved.version)
+                  return previous;
+                const [lat, lng] = centres[saved.city];
+                return {
+                  ...previous,
+                  ...saved,
+                  ...(previous.city === saved.city ? {} : { lat, lng }),
+                };
+              });
+              channel.current?.postMessage("refresh");
             }
             if (e.name === "cart") setCart(e.data);
             if (e.name === "order") updateOrder(e.data);
@@ -368,6 +388,7 @@ export default function Workspace({ hasSession }: { hasSession: boolean }) {
           },
         );
         if (!turn.complete) throw new Problem("STREAM_INTERRUPTED");
+        if (deciding) invalidate();
         if (turn.preview) {
           setPreview(turn.preview);
           if (inCart) setDemo(true);
@@ -380,7 +401,13 @@ export default function Workspace({ hasSession }: { hasSession: boolean }) {
         if (inCart && placed) open("Orders");
         if (inCart && turn.notice && !turn.preview)
           setError(explain(turn.notice));
-        if (placed || turn.notice === "STALE_CART")
+        if (turn.notice === "STALE_PROFILE")
+          setAccount(await api<Account>("profile"));
+        if (
+          placed ||
+          turn.notice === "STALE_CART" ||
+          turn.notice === "STALE_PROFILE"
+        )
           setCart(await api<Cart>("cart"));
         if (
           placed ||

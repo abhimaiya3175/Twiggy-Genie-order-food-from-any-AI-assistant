@@ -22,19 +22,20 @@ const graphState = Annotation.Root({
   intent: Annotation<string>(),
 });
 type Snapshot = typeof graphState.State;
+export type Route = "request" | "track" | "preferences" | "advice";
 type Input = {
   uid: string;
   conversation: string;
   turn: string;
   approve: boolean;
   ref?: string;
-  intent: string;
+  intent: Route;
 };
 // Only the current turn owns the validated write and its idempotency key.
 export type TurnResult = string | { edit: () => Promise<number | null> };
 export async function orchestrate(
   x: Input,
-  run: () => Promise<TurnResult>,
+  run: (route: Route) => Promise<TurnResult>,
   preview: (version: number) => Promise<string>,
   snapshot: () => Partial<Snapshot>,
 ) {
@@ -42,9 +43,11 @@ export async function orchestrate(
   let reply = "";
   let edit: (() => Promise<number | null>) | undefined;
   let editedVersion: number | null = null;
-  const act = async () => {
+  const act = async (route: Route) => {
     try {
-      const result = await run();
+      const result = await run(route);
+      if (route === "advice" || route === "preferences")
+        check(typeof result === "string", "UNEXPECTED_EDIT");
       if (typeof result === "string") reply = result;
       else edit = result.edit;
     } catch (e) {
@@ -72,7 +75,9 @@ export async function orchestrate(
     s.ref ? (s.second ? "secondApproval" : "approval") : END;
   const graph = new StateGraph(graphState)
     .addNode("parse", () => ({ intent: x.intent }))
-    .addNode("tools", act)
+    .addNode("advice", () => act("advice"))
+    .addNode("preferences", () => act("preferences"))
+    .addNode("tools", () => act("request"))
     .addNode("editCart", async () => {
       check(edit, "INCOMPLETE_TURN");
       editedVersion = await edit();
@@ -84,14 +89,20 @@ export async function orchestrate(
       reply = await preview(editedVersion);
       return snapshot();
     })
-    .addNode("track", act)
+    .addNode("track", () => act("track"))
     .addNode("approval", gate)
     .addNode("secondApproval", gate)
-    .addNode("place", act)
+    .addNode("place", () => act("request"))
     .addEdge(START, "parse")
     .addConditionalEdges("parse", (s) =>
-      s.intent === "track" ? "track" : "tools",
+      s.intent === "advice" ||
+      s.intent === "preferences" ||
+      s.intent === "track"
+        ? s.intent
+        : "tools",
     )
+    .addEdge("advice", END)
+    .addEdge("preferences", END)
     .addConditionalEdges("tools", (s) => (edit ? "editCart" : after(s)))
     .addConditionalEdges("editCart", () =>
       editedVersion === null ? END : "preview",

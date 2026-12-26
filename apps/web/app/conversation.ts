@@ -1,3 +1,4 @@
+import type { SavedPreferences } from "../../../packages/contracts";
 import {
   Problem,
   explain,
@@ -9,6 +10,7 @@ import {
   type Preview,
 } from "./common";
 type Event =
+  | { name: "preferences"; data: SavedPreferences }
   | { name: "prompt"; data: { text: string } }
   | { name: "tool" | "tool_end"; data: Activity }
   | {
@@ -24,7 +26,10 @@ type Event =
   | { name: "cart"; data: Cart }
   | { name: "preview"; data: Preview }
   | { name: "second"; data: { preview_ref: string; total: number } }
-  | { name: "conversation"; data: { conversation_id: string } }
+  | {
+      name: "conversation";
+      data: { conversation_id: string; sessionId?: string };
+    }
   | { name: "delta"; data: { text: string } }
   | { name: "reply"; data: { message: string } }
   | { name: "notice"; data: { code: string } }

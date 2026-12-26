@@ -14,6 +14,7 @@ type Venue = Result<"search_restaurants">["restaurants"][number];
 export type Focus = {
   restaurant?: string;
   name?: string;
+  names?: Record<string, string>;
   dishes: Dish[];
   constraints?: Rules;
   servings?: number;
@@ -30,6 +31,7 @@ export function focusOn(
   return {
     restaurant,
     name: restaurant ? names[restaurant] : undefined,
+    names: Object.fromEntries([...ids].map((id) => [id, names[id]])),
     dishes,
     constraints,
     servings,
@@ -90,7 +92,7 @@ export async function discover(
   tools: Browse,
 ) {
   const compare =
-    /\b(compare|difference between|versus|vs|which (?:one |is )?(?:is )?(?:better|cheaper|faster|spicier))\b/.test(
+    /\b(compare|difference between|versus|vs|which (?:one |is )?(?:is )?(?:better|cheaper|faster|spicier|less spicy|milder))\b/.test(
       s,
     );
   const cheaper =
@@ -203,6 +205,11 @@ export async function discover(
       !/\b(?:compare|show|recommend|which)\b/.test(s);
     if (!undecided) tools.show(pair, names, rules, servings);
     const [a, b] = pair;
+    const heat = /\b(?:less spicy|milder|spicier)\b/.test(s)
+      ? a.spice_level === b.spice_level
+        ? "Both have the same spice level. "
+        : (a.spice_level < b.spice_level ? a : b).name + " is milder. "
+      : "";
     const price =
       a.price === b.price
         ? "Both cost ₹" + a.price
@@ -211,6 +218,7 @@ export async function discover(
           Math.abs(a.price - b.price) +
           " less";
     return (
+      heat +
       price +
       " per serving. " +
       pair

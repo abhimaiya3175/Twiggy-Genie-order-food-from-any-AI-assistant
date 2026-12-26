@@ -30,6 +30,7 @@ export async function handle(req: Request, request_id: string, a: Actor) {
       check(rows.rowCount, "NOT_FOUND", 404);
       return ok({
         conversation_id: id,
+        sessionId: id,
         turns: rows.rows.reverse(),
         next_cursor: null,
       });
