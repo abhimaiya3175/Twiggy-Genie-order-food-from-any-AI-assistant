@@ -35,6 +35,64 @@ function conversation(token: string, sessionId?: string) {
     };
   };
 }
+it("answers in Hinglish through discovery, edits, budget consent and live tracking", async () => {
+  const token = await user(299);
+  const ask = conversation(token);
+  const light = await ask("Kuch halka dikhao");
+  expect(light.reply.message).toContain("dekhiye");
+  expect(light.choices.items.length).toBeGreaterThan(0);
+  const menu = await ask("Sweet Corner 85 ka menu dikhao");
+  expect(menu.tools).toContain("get_menu");
+  expect(menu.reply.message).toContain("Sweet Corner 85 ka menu");
+  const added = await ask("D2114 add karo");
+  expect(added.reply.message).toMatch(/1 × Mysore.*₹272.*Haan \/ Nahi/);
+  expect((await ask("Mera cart dikhao")).reply.message).toMatch(
+    /Cart mein.*₹272/,
+  );
+  const edit = await ask("Haan, par do kar do", added.preview.preview_ref);
+  expect(edit.reply.message).toMatch(/₹544.*₹299.*sirf is order/);
+  expect(edit.tools).not.toContain("place_order");
+  const once = await ask("Sirf is order ke liye allow karo");
+  expect(once.reply.message).toMatch(/₹544.*₹299.*2 × Mysore.*Haan \/ Nahi/);
+  expect(once.preview.cart.order_budget).toBe(544);
+  expect((await request("orders", token)).data.orders).toEqual([]);
+  const placed = await ask("haan", once.preview.preview_ref);
+  expect(placed.order.total).toBe(544);
+  const status = await ask("Mera order kahan hai?");
+  expect(status.tools).toContain("track_order");
+  expect(status.reply.message).toMatch(/Sweet Corner 85.*₹544.*hai/);
+  expect((await ask("mera budget kitna hai?")).reply.message).toContain(
+    "saved budget ₹299",
+  );
+  const saved = await ask("budget ₹800 kar do");
+  expect(saved.preferences.budget).toBe(800);
+  expect(saved.reply.message).toContain("₹800 save ho gaya");
+  expect((await ask("show cart")).reply.message).toBe("Your cart is empty.");
+}, 30000);
+it("keeps weather suggestions read-only with the normal allergen, diet and rupee limits", async () => {
+  const token = await user(300);
+  const ask = conversation(token);
+  for (const prompt of [
+    "What should I eat right now?",
+    "Suggest something for this weather under ₹250",
+  ]) {
+    const result = await ask(prompt);
+    expect(result.tools).toContain("search_restaurants");
+    expect(result.tools).not.toContain("add_to_cart");
+    expect(result.reply.message).toContain("ideas for Bengaluru");
+    if (process.env.TWIGGY_WEATHER_FIXTURE)
+      expect(result.reply.message).toContain("19°C and rainy");
+    expect(result.choices.items.length).toBeGreaterThan(0);
+    for (const dish of result.choices.items as Dish[]) {
+      expect(dish.price).toBeLessThanOrEqual(
+        prompt.includes("250") ? 249 : 300,
+      );
+      expect(dish.allergens).not.toContain("peanut");
+      expect(dish.veg_type).toBe("veg");
+    }
+  }
+  expect((await request("cart", token)).data.total).toBe(0);
+}, 20000);
 it("keeps one menu active across different adds and sums repeated servings", async () => {
   const ask = conversation(await user(5000));
   const menu = await ask("show the menu for Sweet Corner 85");

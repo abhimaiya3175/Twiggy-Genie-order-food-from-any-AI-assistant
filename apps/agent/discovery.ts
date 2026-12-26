@@ -8,6 +8,7 @@ import {
 } from "../../lib/schema";
 import { merge } from "../../lib/policy";
 import { dishTerms, quantity } from "./planner";
+import { hinglishPicks } from "./hinglish";
 
 type Cart = Result<"view_cart">;
 type Venue = Result<"search_restaurants">["restaurants"][number];
@@ -90,6 +91,7 @@ export async function discover(
   previous: Focus | undefined,
   hard: Rules,
   tools: Browse,
+  hi = false,
 ) {
   const compare =
     /\b(compare|difference between|versus|vs|which (?:one |is )?(?:is )?(?:better|cheaper|faster|spicier|less spicy|milder))\b/.test(
@@ -131,7 +133,9 @@ export async function discover(
     ).map(canonical),
   );
   if ([...cities].some((city) => city !== c.preferences?.city))
-    return "Which city should I use? You can change your delivery city in Settings.";
+    return hi
+      ? "Kaunsi city mein delivery chahiye? Settings mein city badal sakte hain."
+      : "Which city should I use? You can change your delivery city in Settings.";
   const reference =
     previous ??
     (c.items.length
@@ -198,13 +202,31 @@ export async function discover(
       }
     }
     if (pair.length !== 2 || pair[0].dish_id === pair[1].dish_id)
-      return "I need two available matches within your preferences. Which two dishes should I compare?";
+      return hi
+        ? "Kaunsi do available dishes compare karun?"
+        : "I need two available matches within your preferences. Which two dishes should I compare?";
     // A bare "A vs B" asks for a comparison, without selecting either dish.
     const undecided =
       /\b(?:vs|versus)\b/.test(s) &&
       !/\b(?:compare|show|recommend|which)\b/.test(s);
     if (!undecided) tools.show(pair, names, rules, servings);
     const [a, b] = pair;
+    if (hi)
+      return (
+        pair
+          .map(
+            (d) =>
+              d.name +
+              " ₹" +
+              d.price +
+              ", " +
+              d.eta_minutes +
+              " min, spice " +
+              d.spice_level +
+              "/5",
+          )
+          .join(". ") + ". Kaunsi pasand hai?"
+      );
     const heat = /\b(?:less spicy|milder|spicier)\b/.test(s)
       ? a.spice_level === b.spice_level
         ? "Both have the same spice level. "
@@ -241,7 +263,11 @@ export async function discover(
     const venues = await tools.search({ ...filters, restaurant: named });
     id = venues.restaurants[0]?.restaurant_id;
     if (!id && (c.preferences?.diet === "vegan" || hard.diet === "vegan"))
-      return "No verified vegan dishes match this restaurant.";
+      return hi
+        ? "Yahan koi verified vegan dish nahi mili."
+        : "No verified vegan dishes match this restaurant.";
+    if (!id && hi)
+      return "Yahan aapki preferences se koi match nahi mila. Dusra restaurant dekhein?";
     if (!id)
       return (
         "I can’t find an eligible match at " +
@@ -250,15 +276,28 @@ export async function discover(
       );
   }
   if (!id && (same || (follow && reference?.dishes.length)))
-    return "Which restaurant do you mean? Tell me its name.";
+    return hi
+      ? "Kis restaurant ka menu dikhaun?"
+      : "Which restaurant do you mean? Tell me its name.";
   if (!id) {
-    if (cheaper) return "Which dish should I compare prices with?";
+    if (cheaper)
+      return hi
+        ? "Kis dish se sasta chahiye?"
+        : "Which dish should I compare prices with?";
     const venues = await tools.search(filters);
     const cuisines = [...new Set(venues.restaurants.map((r) => r.cuisine))];
     if (!cuisines.length)
-      return "No open restaurants match your preferences. Would you like to check Settings?";
+      return hi
+        ? "Aapki preferences se koi khula restaurant match nahi hua. Settings dekhein?"
+        : "No open restaurants match your preferences. Would you like to check Settings?";
     if (/\bcuisines?\b/.test(s)) {
       const cuisine = cuisines.find((x) => s.includes(norm(x)));
+      if (!cuisine && hi)
+        return (
+          "Ye cuisines available hain — " +
+          cuisines.join(", ") +
+          ". Kya try karenge?"
+        );
       if (!cuisine)
         return (
           "Available cuisines include " +
@@ -272,12 +311,17 @@ export async function discover(
         .filter(eligible)
         .slice(0, 3);
       if (!dishes.length)
-        return "No dishes from this cuisine fit the remaining budget.";
+        return hi
+          ? "Bache hue budget mein is cuisine ki koi dish nahi mili."
+          : "No dishes from this cuisine fit the remaining budget.";
       tools.show(dishes, names, rules, servings);
+      if (hi) return hinglishPicks(dishes);
       return present(dishes, tone, cuisine + " options near you");
     }
     return (
-      "Whose menu would you like? Try " +
+      (hi
+        ? "Kis restaurant ka menu dekhein? "
+        : "Whose menu would you like? Try ") +
       venues.restaurants
         .slice(0, 3)
         .map((r) => r.name)
@@ -288,13 +332,18 @@ export async function discover(
   const query = dishTerms(named ? s.replace(named, "") : s)?.join(" ");
   const menu = await tools.menu(id, { ...filters, query });
   if (!menu.orderable)
-    return "This restaurant is closed. Would you like another option?";
+    return hi
+      ? "Ye restaurant abhi band hai. Dusra dekhein?"
+      : "This restaurant is closed. Would you like another option?";
   remember(menu.restaurant);
   let items = menu.dishes.filter(eligible);
   let replace: string | undefined;
   if (cheaper) {
     const baseline = reference?.dishes[0];
-    if (!baseline) return "Which dish should I compare prices with?";
+    if (!baseline)
+      return hi
+        ? "Kis dish se sasta chahiye?"
+        : "Which dish should I compare prices with?";
     items = items.filter((d) => d.price < baseline.price);
     if (!items.length && line && line.dish.restaurant_id === id) {
       items = menu.dishes.filter(
@@ -305,6 +354,13 @@ export async function discover(
       replace = line.dish.dish_id;
     }
     items.sort((a, b) => a.price - b.price);
+    if (!items.length && hi)
+      return (
+        menu.restaurant.name +
+        " mein ₹" +
+        baseline.price +
+        " se sasta koi match nahi mila."
+      );
     if (!items.length)
       return (
         "Nothing eligible costs less than ₹" +
@@ -314,6 +370,11 @@ export async function discover(
         "."
       );
   }
+  if (!items.length && hi)
+    return (
+      menu.restaurant.name +
+      " mein aapki preferences se koi dish match nahi hui. Dusra restaurant dekhein?"
+    );
   if (!items.length)
     return (
       "I can’t find an eligible match at " +
@@ -323,6 +384,9 @@ export async function discover(
   if (!explicitMenu && !/\b(?:dishes|serve|offer|available)\b/.test(s))
     items = items.slice(0, 3);
   tools.show(items, names, rules, servings, replace);
+  if (hi && replace)
+    return "Purani dish hatane par ye options budget mein aayenge. Kaunsi dish chahiye?";
+  if (hi) return hinglishPicks(items, menu.restaurant.name);
   if (replace)
     return "These fit your budget if you replace the current dish. Which would you like instead?";
   return present(

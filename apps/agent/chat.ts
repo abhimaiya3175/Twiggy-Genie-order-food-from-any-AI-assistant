@@ -16,8 +16,15 @@ import {
   type Summary,
 } from "./advice";
 import { orchestrate, type TurnResult, type Route } from "./graph";
+import { wantsContext, localContext, contextualPicks } from "./context";
 import { combine, discover, focusOn, present, type Focus } from "./discovery";
 import { itemList, resolveItems } from "./basket";
+import {
+  hinglishPicks,
+  hinglishStatus,
+  isHinglish,
+  warnings,
+} from "./hinglish";
 import { endpoint } from "../../packages/config";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -69,7 +76,6 @@ type State = {
   };
   replace?: string;
   cancel?: string;
-  hinglish?: boolean;
   constraints?: Rules;
 };
 type Event = { name: string; data: object };
@@ -265,6 +271,8 @@ export async function chat(actor: Actor, raw: unknown) {
       }
       return parsed;
     };
+    const hi = isHinglish(x.message);
+    const normalized = normalizeRequest(x.message);
     const preview = async (
       version: number,
       extra?: Rules,
@@ -295,7 +303,26 @@ export async function chat(actor: Actor, raw: unknown) {
         state.choiceVersion = p.cart.version;
         send("menu_active", { turn: state.choiceTurn });
       }
-      return `${usual ? "Your usual at" : "Review"} ${p.restaurant_name} · ₹${p.total} · ${p.eta_minutes} min.${p.requires_second_confirmation ? " Two approvals required." : ""} ${state.hinglish ? "Simulated order karein? Haan / Nahi" : "Place this simulated order?"}`;
+      if (hi) {
+        const lines = p.cart.items
+          .map((i) => i.quantity + " × " + i.dish.name)
+          .join(", ");
+        return (
+          p.restaurant_name +
+          " se " +
+          lines +
+          ". Total ₹" +
+          p.total +
+          " · " +
+          p.eta_minutes +
+          " min. " +
+          (p.requires_second_confirmation
+            ? "₹2,000 se zyada hai, do baar confirm karna hoga. "
+            : "") +
+          "Simulated order karein? Haan / Nahi"
+        );
+      }
+      return `${usual ? "Your usual at" : "Review"} ${p.restaurant_name} · ₹${p.total} · ${p.eta_minutes} min.${p.requires_second_confirmation ? " Two approvals required." : ""} Place this simulated order?`;
     };
     const question = state.budgetQuestion;
     delete state.budgetQuestion;
@@ -303,21 +330,26 @@ export async function chat(actor: Actor, raw: unknown) {
       question !== undefined &&
       /^(?:₹|rs\.?|inr)?\s*[\d,]+(?: rupees)?[.!]?$/i.test(x.message);
     const preference = preferenceIntent(
-      answering ? "Raise budget to " + x.message : x.message,
+      answering
+        ? "Raise budget to " + x.message
+        : hi &&
+            /^(?:show my budget|raise (?:my )?budget|remove my budget limit)\b/.test(
+              normalized,
+            )
+          ? normalized
+          : x.message,
     );
     const once = /^allow (?:it )?for this order only[.!]*$/.test(
-      norm(x.message),
+      hi ? normalized : norm(x.message),
     );
     const raise =
       !!offer &&
       preference?.kind === "update" &&
       preference.fields.maxBudget === offer.total &&
-      /^(?:raise|increase)\b/i.test(x.message);
+      /^(?:raise|increase)\b/i.test(normalized);
     const processTurn = async (route: Route): Promise<TurnResult> => {
-      const s = normalizeRequest(x.message),
+      const s = normalized,
         pending = state.pending;
-      state.hinglish =
-        /\b(haan|nahi|teekha|bina|dikhao|ke andar|do plate)\b/i.test(x.message);
       const c = await call("view_cart", {});
       if (x.cart_version !== undefined)
         check(c.version === x.cart_version, "STALE_CART");
@@ -355,10 +387,12 @@ export async function chat(actor: Actor, raw: unknown) {
             idempotency_key: turn,
           });
           send("order", order);
-          return "Your order was cancelled.";
+          return hi ? hinglishStatus(order) : "Your order was cancelled.";
         }
         if (!pending || x.preview_ref !== pending.ref)
-          return "Please request a fresh preview before confirming.";
+          return hi
+            ? "Confirm karne se pehle naya preview maangiye."
+            : "Please request a fresh preview before confirming.";
         const order = await call("place_order", {
           confirmation_id: pending.id,
           challenge_id: pending.challenge,
@@ -369,7 +403,9 @@ export async function chat(actor: Actor, raw: unknown) {
         delete state.choices;
         delete state.constraints;
         send("order", order);
-        return "Order placed! Track it in Orders.";
+        return hi
+          ? hinglishStatus(order) + " Orders mein track karein."
+          : "Order placed! Track it in Orders.";
       }
       if (pending) {
         await pool.query(
@@ -385,23 +421,39 @@ export async function chat(actor: Actor, raw: unknown) {
           state.choiceVersion === c.version
         )
           send("menu_active", { turn: state.choiceTurn });
-        return "I stopped checkout. Your cart is still editable.";
+        return hi
+          ? "Checkout rok diya. Aap cart badal sakte hain."
+          : "I stopped checkout. Your cart is still editable.";
       }
       const tracking = s.match(
         /^(track|status|cancel)(?: my)?(?: order)?(?: ([a-f0-9-]{36}))?[.!]*$/,
       );
       if (tracking) {
         const order_id = tracking[2] || state.order || c.latest_order_id;
-        if (!order_id) return "Which order? Choose it in your order history.";
+        if (!order_id)
+          return hi
+            ? "Abhi koi order nahi mila. Orders mein check karein."
+            : "Which order? Choose it in your order history.";
         const o = await call("track_order", { order_id });
         send("order", o);
         if (tracking[1] === "cancel" && o.cancellable) {
           state.cancel = o.order_id;
+          if (hi)
+            return (
+              o.restaurant_name +
+              " ka ₹" +
+              o.total +
+              " ka order cancel karein? Haan / Nahi"
+            );
           return `Cancel your ₹${o.total} order from ${o.restaurant_name}? Reply yes to cancel.`;
         }
-        return "Order status: " + o.status.replaceAll("_", " ");
+        return hi
+          ? hinglishStatus(o)
+          : "Order status: " + o.status.replaceAll("_", " ");
       }
       if (once || raise) {
+        if (!offer && hi)
+          return "Pehle cart ya checkout dobara try karein, taaki total check ho sake.";
         if (!offer)
           return "Please try the add or checkout again so I can check the exact amount.";
         check(
@@ -418,7 +470,9 @@ export async function chat(actor: Actor, raw: unknown) {
             deadline,
           );
           send("preferences", saved);
-          prefix = describe(saved, patch.changes) + " ";
+          prefix = hi
+            ? "Budget ₹" + saved.budget + " save ho gaya. "
+            : describe(saved, patch.changes) + " ";
           const refreshed = await call("view_cart", {});
           check(refreshed.version === expected + 1, "STALE_CART");
           expected = refreshed.version;
@@ -439,7 +493,14 @@ export async function chat(actor: Actor, raw: unknown) {
           undefined,
           offer.edit ? undefined : amount,
         );
-        if (once)
+        if (once && hi)
+          prefix =
+            "Sirf is order ke liye ₹" +
+            offer.total +
+            " allow kiye. Saved budget ₹" +
+            offer.budget +
+            " hi hai. ";
+        else if (once)
           prefix =
             "Allowed ₹" +
             offer.total +
@@ -454,8 +515,14 @@ export async function chat(actor: Actor, raw: unknown) {
           check(question === c.preferences.version, "STALE_PROFILE");
         if (preference.kind === "askBudget") {
           if (c.preferences.budget === 100000)
-            return "You already have the maximum budget of ₹1,00,000.";
+            return hi
+              ? "Budget pehle se maximum ₹1,00,000 hai."
+              : "You already have the maximum budget of ₹1,00,000.";
           state.budgetQuestion = c.preferences.version;
+          if (hi)
+            return (
+              "Abhi budget ₹" + c.preferences.budget + " hai. Kitna rakhna hai?"
+            );
           return (
             "Your saved budget is ₹" +
             c.preferences.budget +
@@ -467,7 +534,16 @@ export async function chat(actor: Actor, raw: unknown) {
         if (preference.kind === "invalid")
           return "I couldn’t save that change. Try a supported city, listed allergen, diet, spice from 0 to 5, whole-rupee budget or chatbot tone.";
         const patch = changesFor(preference, c.preferences);
-        if (!patch) return describe(c.preferences);
+        if (!patch)
+          return hi && /budget/.test(s)
+            ? c.preferences.budget === 100000
+              ? "Koi personal budget limit nahi hai. App limit ₹1,00,000 hai."
+              : "Aapka saved budget ₹" +
+                c.preferences.budget +
+                " hai. Cart mein abhi ₹" +
+                c.total +
+                " hai."
+            : describe(c.preferences);
         const saved = await update_user_preferences(patch, delegated, deadline);
         delete state.focus;
         delete state.choices;
@@ -477,6 +553,10 @@ export async function chat(actor: Actor, raw: unknown) {
         delete state.choiceVersion;
         send("preferences", saved);
         await call("view_cart", {});
+        if (hi && patch.changes.budget)
+          return saved.budget === 100000
+            ? "Personal budget limit hata di. App limit ₹1,00,000 hai."
+            : "Aapka budget ₹" + saved.budget + " save ho gaya.";
         return (
           describe(saved, patch.changes) +
           (saved.city !== c.preferences.city
@@ -491,10 +571,23 @@ export async function chat(actor: Actor, raw: unknown) {
         expected_version: c.version,
         idempotency_key: turn + ":edit",
       };
-      if (/^(show |view |my )?(my )?cart$/.test(s))
+      if (/^(show |view |my )?(my )?cart$/.test(s)) {
+        if (hi)
+          return c.total
+            ? "Cart mein " +
+                c.items
+                  .map((i) => i.quantity + " × " + i.dish.name)
+                  .join(", ") +
+                ". Total ₹" +
+                c.total +
+                "."
+            : "Aapka cart khaali hai.";
         return c.total
           ? "Your cart totals ₹" + c.total + "."
           : "Your cart is empty.";
+      }
+      if (s === "namaste") return "Namaste! Aaj kya khane ka mann hai?";
+      if (s === "shukriya") return "Khushi hui! Khana enjoy karein.";
       if (/^(hi|hello|hey|namaste|hey genie)[!.]*$/.test(s))
         return "Hi! I can show local menus, compare dishes or find something that fits your budget. What are you craving?";
       if (/^(thanks|thank you|shukriya)[!.]*$/.test(s))
@@ -558,7 +651,7 @@ export async function chat(actor: Actor, raw: unknown) {
         delete state.choices;
         delete state.focus;
         delete state.constraints;
-        return "Cart cleared.";
+        return hi ? "Cart khaali kar diya." : "Cart cleared.";
       }
       if (/^(preview( order| cart)?|checkout)$/.test(s))
         return preview(c.version);
@@ -566,7 +659,9 @@ export async function chat(actor: Actor, raw: unknown) {
       try {
         hard = rules.parse(constraints(s));
       } catch {
-        return "I couldn’t safely interpret the restrictions. Can you specify listed allergens, diet, whole rupees and minutes?";
+        return hi
+          ? "Restrictions clear nahi hain. Allergens, diet, budget aur delivery time dobara bataiye."
+          : "I couldn’t safely interpret the restrictions. Can you specify listed allergens, diet, whole rupees and minutes?";
       }
       const edit = (
         params: z.input<typeof inputs.add_to_cart>,
@@ -591,7 +686,10 @@ export async function chat(actor: Actor, raw: unknown) {
                 remove,
               ) % 3;
         const line = c.items[pos];
-        if (!line) return "Which cart item should I remove?";
+        if (!line)
+          return hi
+            ? "Cart se kaunsi dish hataun?"
+            : "Which cart item should I remove?";
         return edit({
           action: "remove",
           dish_id: line.dish.dish_id,
@@ -738,22 +836,32 @@ export async function chat(actor: Actor, raw: unknown) {
         });
       };
       const vegan = c.preferences?.diet === "vegan" || hard.diet === "vegan";
-      const discovery = await discover(s, c, focus, hard, {
-        search: (filters) => call("search_restaurants", filters),
-        menu: (restaurant_id, filters) =>
-          call("get_menu", { restaurant_id, filters }),
-        show,
-      });
-      if (discovery) return discovery;
-      const proposal = await plan(
-        prompt,
+      const discovery = await discover(
+        s,
+        c,
+        focus,
         hard,
-        (data) => send("usage", data),
-        memory,
+        {
+          search: (filters) => call("search_restaurants", filters),
+          menu: (restaurant_id, filters) =>
+            call("get_menu", { restaurant_id, filters }),
+          show,
+        },
+        hi,
       );
+      if (discovery) return discovery;
+      const local =
+        route === "advice" && c.preferences && wantsContext(s)
+          ? await localContext(c.preferences.city)
+          : undefined;
+      const proposal = await plan(prompt, hard, (data) => send("usage", data), {
+        ...memory,
+        local: local?.details,
+      });
       if (proposal?.needsPreferenceClarification)
         return "Which setting should I save? Try “Cap my budget at ₹300” or “Make my default city Pune”.";
       if (!proposal) {
+        if (hi) return "Kya khane ka mann hai? Dish ya cuisine bataiye.";
         if (route === "advice")
           return "I can suggest something warm and comforting, compare two dishes or check a local menu. What sounds good?";
         if (
@@ -782,8 +890,10 @@ export async function chat(actor: Actor, raw: unknown) {
         f.quantity ?? 1,
         Math.min(c.budget, f.max_total ?? c.budget) - c.total,
       );
-      if (!choices.length && vegan)
+      if (!choices.length && vegan) {
+        if (hi) return "Verified vegan dish nahi mili. Koi aur option dekhein?";
         return "I couldn’t find verified vegan dishes that match. Would you like to review your preferences?";
+      }
       if (!choices.length && pricing) {
         const quoted = rankChoices(
           result.restaurants,
@@ -799,6 +909,12 @@ export async function chat(actor: Actor, raw: unknown) {
             constraints: queryRules,
           });
       }
+      if (!choices.length && hi)
+        return (
+          "₹" +
+          Math.min(c.budget, f.max_total ?? c.budget) +
+          " ke andar aapki diet aur allergen restrictions se match karti dish nahi mili. Kuch aur dekhein?"
+        );
       if (!choices.length)
         return `I can’t find an eligible match${f.restaurant ? " at " + f.restaurant : " in your city"}${f.query ? " for " + f.query : ""} within ₹${Math.min(c.budget, f.max_total ?? c.budget)} and your restrictions.${(f.quantity ?? 1) > 5 ? " Totals over ₹2,000 need two approvals." : ""} Would you like another dish?`;
       const d =
@@ -812,6 +928,7 @@ export async function chat(actor: Actor, raw: unknown) {
         ) ?? choices[0];
       if (proposal.browse || route === "advice") {
         const meal =
+          !local &&
           !proposal.preference &&
           !f.query &&
           !f.cuisine &&
@@ -825,7 +942,10 @@ export async function chat(actor: Actor, raw: unknown) {
               b.rating - a.rating ||
               Number(meal.match.test(b.name)) - Number(meal.match.test(a.name)),
           );
-        const picks = choices.slice(0, 3);
+        const picks = (local ? contextualPicks(choices, local) : choices).slice(
+          0,
+          3,
+        );
         show(
           picks,
           Object.fromEntries(
@@ -834,6 +954,18 @@ export async function chat(actor: Actor, raw: unknown) {
           queryRules,
           f.quantity ?? 1,
         );
+        if (local)
+          return (
+            local.heading +
+            ". " +
+            (hi
+              ? hinglishPicks(picks)
+              : picks[0].name +
+                " is my pick at ₹" +
+                picks[0].price +
+                " per serving. Would you like to try it?")
+          );
+        if (hi) return hinglishPicks(picks);
         if (route === "advice" && !meal)
           return recommendation(s, picks, c.preferences?.tone);
         return present(
@@ -870,10 +1002,12 @@ export async function chat(actor: Actor, raw: unknown) {
         ),
         "DISCOVERY",
       );
-      const s = normalizeRequest(x.message);
+      const s = normalized;
       const approve = approved.test(norm(x.message)) && !!state.pending;
       if (approve && state.pending?.ref !== x.preview_ref)
-        message = "Please request a fresh preview before confirming.";
+        message = hi
+          ? "Confirm karne se pehle naya preview maangiye."
+          : "Please request a fresh preview before confirming.";
       else
         message = await orchestrate(
           {
@@ -928,6 +1062,30 @@ export async function chat(actor: Actor, raw: unknown) {
                 : `I stopped (${code.replaceAll("_", " ").toLowerCase()}). Check the cart and orders before retrying.`;
     } finally {
       await client.close().catch(() => {});
+    }
+    if (hi) {
+      const notice = events.findLast((e) => e.name === "notice")?.data as
+        { code: string } | undefined;
+      const quote = state.offer as State["offer"];
+      if (quote)
+        message =
+          (quote.edit
+            ? "Isse cart ka total ₹" +
+              quote.total +
+              " ho jayega. Cart abhi nahi badla. "
+            : "Cart ka total ₹" + quote.total + " hai. ") +
+          "Saved budget ₹" +
+          quote.budget +
+          " hai. Budget badhayein ya sirf is order ke liye allow karein?";
+      else if (notice?.code === "SECOND_CONFIRMATION_REQUIRED")
+        message =
+          "Total ₹" +
+          state.pending?.total +
+          " hai, ₹2,000 se zyada. Dobara confirm karein? Haan / Nahi";
+      else if (notice && warnings[notice.code]) message = warnings[notice.code];
+      else if (message === "Cart is empty.") message = "Cart khaali ho gaya.";
+      else if (message === "Which dish should I change?")
+        message = "Kaunsi dish badalni hai?";
     }
     message = prefix + message;
     const last = events.findLast(

@@ -37,6 +37,7 @@ import { Chat } from "./chat";
 import { Welcome, Settings } from "./profile";
 import { CartPanel, OrderCard, Orders, Review } from "./checkout";
 import { Explore } from "./menu";
+import { GroupPanel, StartGroup, readInvite } from "./group";
 import {
   type History,
   apply,
@@ -116,6 +117,7 @@ export default function Workspace({ hasSession }: { hasSession: boolean }) {
     [cart, setCart] = useState<Cart>(),
     [orders, setOrders] = useState<Order[]>([]);
   const [view, setView] = useState<View>("Genie chat"),
+    [invite, setInvite] = useState(""),
     [drawer, setDrawer] = useState(false),
     [demo, setDemo] = useState(false),
     [error, setError] = useState(""),
@@ -165,6 +167,23 @@ export default function Workspace({ hasSession }: { hasSession: boolean }) {
     setError("");
     if (cartId) thread(cartId, null);
   }
+  function share(token: string) {
+    history.replaceState(
+      null,
+      "",
+      location.pathname + location.search + (token ? "#group=" + token : ""),
+    );
+    setInvite(token);
+  }
+  useEffect(() => {
+    function changed() {
+      const token = readInvite();
+      setInvite(token);
+      if (token) open("Cart");
+    }
+    window.addEventListener("hashchange", changed);
+    return () => window.removeEventListener("hashchange", changed);
+  }, []);
   async function boot(signal?: AbortSignal) {
     const profile = await api<Account>("profile", undefined, "GET", signal);
     const [c, o] = await Promise.all([api<Cart>("cart"), recent()]);
@@ -202,6 +221,11 @@ export default function Workspace({ hasSession }: { hasSession: boolean }) {
     setAccount(profile);
     setCart(c);
     setOrders(o.orders);
+    const token = readInvite();
+    if (token) {
+      setInvite(token);
+      setView("Cart");
+    }
   }
   useEffect(() => {
     if (!hasSession) return;
@@ -500,6 +524,7 @@ export default function Workspace({ hasSession }: { hasSession: boolean }) {
     void run(async () => {
       setLogout(false);
       await api("auth/logout", {});
+      share("");
       thread(cart.cart_id, null);
       channel.current?.postMessage("logout");
       location.reload();
@@ -613,6 +638,7 @@ export default function Workspace({ hasSession }: { hasSession: boolean }) {
           {!drawer && notice}
           <div className="chat-slot" hidden={view !== "Genie chat"}>
             <Chat
+              active={view === "Genie chat" && !drawer && !logout}
               cart={cart}
               orders={orders}
               account={account}
@@ -638,7 +664,26 @@ export default function Workspace({ hasSession }: { hasSession: boolean }) {
                   city={account.city}
                 />
               ) : view === "Cart" ? (
-                <div className="stack cart-page">{panel}</div>
+                <div className="stack cart-page">
+                  {invite ? (
+                    <GroupPanel
+                      key={invite}
+                      invite={invite}
+                      leave={() => share("")}
+                      placed={(order) => {
+                        updateOrder(order);
+                        share("");
+                        open("Orders");
+                        channel.current?.postMessage("refresh");
+                      }}
+                    />
+                  ) : (
+                    <>
+                      {panel}
+                      <StartGroup cart={cart} share={share} busy={busy} />
+                    </>
+                  )}
+                </div>
               ) : view === "Orders" ? (
                 <Orders orders={orders} {...actions} />
               ) : (

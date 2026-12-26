@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { Actor } from "../../lib/auth";
-import { bounded, trusted } from "../../lib/http";
+import { bounded, trusted, voiceBodyLimit } from "../../lib/http";
+import { transcribe } from "./voice";
 import { rate, Failure, check, pool } from "../../lib/db";
 import { chat } from "./chat";
 export async function handle(req: Request, request_id: string, a: Actor) {
@@ -11,6 +12,12 @@ export async function handle(req: Request, request_id: string, a: Actor) {
   const ok = (data: unknown, status = 200, headers = {}) =>
     Response.json({ data, request_id }, { status, headers });
   trusted(req);
+  if (route === "POST voice/transcribe") {
+    check(a.kind === "session" || a.kind === "eval", "FORBIDDEN", 403);
+    await rate("voice:" + a.uid, 10);
+    const body = JSON.parse(await bounded(req, voiceBodyLimit));
+    return Response.json(await transcribe(body, req.signal));
+  }
   const body = ["POST", "PATCH"].includes(method)
     ? z.record(z.string(), z.unknown()).parse(JSON.parse(await bounded(req)))
     : {};

@@ -38,19 +38,25 @@ async function geometry(page: Page) {
     )
     .toEqual([]);
 }
-async function signup(page: Page) {
+async function signup(page: Page, url = "/") {
   const paths: string[] = [];
   page.on("request", (req) => {
     if (req.url().includes("/api/")) paths.push(new URL(req.url()).pathname);
   });
-  await page.goto("/");
+  await page.goto(url);
   await page.getByLabel("Email").fill(crypto.randomUUID() + "@example.org");
   await page.getByLabel("Password").fill("only-test-123456");
   await page.getByLabel("Delivery address").fill("Test square 1");
   await page.getByLabel("Budget").fill("4000");
+  if (url.includes("#group="))
+    await page.getByText("Peanut", { exact: true }).click();
   expect(paths).toHaveLength(0);
   await button(page, "Create account").click();
-  await expect(page.getByLabel("Message Genie")).toBeVisible();
+  await expect(
+    url.includes("#group=")
+      ? page.getByRole("region", { name: "Group order" })
+      : page.getByLabel("Message Genie"),
+  ).toBeVisible();
   return paths;
 }
 async function send(page: Page, s: string) {
@@ -59,6 +65,285 @@ async function send(page: Page, s: string) {
   await input.press("Enter");
   await expect(button(page, "New chat")).toBeEnabled();
 }
+async function mockVoice(page: Page, mp4 = false) {
+  await page.addInitScript((fallback) => {
+    const info = () => document.documentElement.dataset;
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: {
+        async getUserMedia(options: MediaStreamConstraints) {
+          info().constraints = JSON.stringify(options);
+          if (info().mode === "denied")
+            throw new DOMException("denied", "NotAllowedError");
+          return {
+            getTracks: () => [
+              {
+                stop() {
+                  info().released = "yes";
+                },
+              },
+            ],
+          };
+        },
+      },
+    });
+    Object.defineProperty(window, "MediaRecorder", {
+      configurable: true,
+      value: class {
+        static isTypeSupported(type: string) {
+          return !fallback || type === "audio/mp4";
+        }
+        state = "inactive";
+        onstop?: () => void;
+        ondataavailable?: (event: { data: Blob }) => void;
+        constructor(_stream: unknown, options: MediaRecorderOptions) {
+          info().format = options.mimeType;
+        }
+        start() {
+          this.state = "recording";
+        }
+        stop() {
+          this.state = "inactive";
+          this.ondataavailable?.({
+            data: new Blob(info().mode === "empty" ? [] : ["audio"]),
+          });
+          this.onstop?.();
+        }
+      },
+    });
+    Object.defineProperty(window, "speechSynthesis", {
+      configurable: true,
+      value: fallback
+        ? undefined
+        : {
+            cancel() {
+              info().cancels = String(Number(info().cancels || 0) + 1);
+            },
+            speak(utterance: SpeechSynthesisUtterance) {
+              info().spoken = utterance.text;
+            },
+          },
+    });
+  }, mp4);
+}
+
+test("voice inserts an editable draft, speaks Hinglish replies and waits for explicit checkout", async ({
+  page,
+}) => {
+  await screen(page, 390);
+  await mockVoice(page);
+  const transcripts = ["D2114", "yes"];
+  await page.route("**/api/voice/transcribe", async (route) => {
+    expect(route.request().method()).toBe("POST");
+    expect(route.request().postDataJSON()).toEqual({
+      audio: "YXVkaW8=",
+      mediaType: "audio/webm;codecs=opus",
+    });
+    await route.fulfill({ json: { transcript: transcripts.shift() } });
+  });
+  const paths = await signup(page);
+  const input = page.getByLabel("Message Genie");
+  const root = page.locator("html");
+  const speak = page.getByLabel("Speak replies");
+  await expect(speak).not.toBeChecked();
+  await speak.check();
+  const record = button(page, "Record voice message");
+  await record.click();
+  await expect(page.locator(".voice-state")).toContainText("Recording");
+  await expect(button(page, "Send")).toBeDisabled();
+  await geometry(page);
+  await button(page, "Stop recording").click();
+  await expect(input).toHaveValue("D2114");
+  await expect(root).toHaveAttribute("data-released", "yes");
+  expect(JSON.parse((await root.getAttribute("data-constraints"))!)).toEqual({
+    audio: { echoCancellation: true, noiseSuppression: true },
+  });
+  expect(paths.filter((p) => p === "/api/chat")).toHaveLength(0);
+  await input.press("End");
+  await input.pressSequentially(" add karo");
+  await input.press("Enter");
+  await expect(button(page, "Confirm order")).toBeEnabled();
+  await expect(root).toHaveAttribute("data-spoken", /Mysore.*₹272.*Haan/);
+  await record.click();
+  await button(page, "Stop recording").click();
+  await expect(input).toHaveValue("yes");
+  expect(paths.filter((p) => p === "/api/chat")).toHaveLength(1);
+  await expect(page.locator(".chat-status")).toHaveCount(0);
+  await expect(button(page, "Confirm order")).toBeEnabled();
+  const cancels = Number(await root.getAttribute("data-cancels"));
+  await button(page, "Send").click();
+  await expect(page.locator(".chat-status")).toContainText("Placed");
+  expect(Number(await root.getAttribute("data-cancels"))).toBeGreaterThan(
+    cancels,
+  );
+  await speak.uncheck();
+});
+test("mic denial, empty recording and MP4 auto-stop failure preserve the draft", async ({
+  page,
+}) => {
+  await screen(page, 360);
+  await mockVoice(page, true);
+  await page.clock.install();
+  let calls = 0;
+  await page.route("**/api/voice/transcribe", async (route) => {
+    calls++;
+    expect(route.request().postDataJSON().mediaType).toBe("audio/mp4");
+    await route.fulfill({
+      status: 502,
+      json: { code: "TRANSCRIPTION_FAILED" },
+    });
+  });
+  const paths = await signup(page);
+  await expect(page.getByLabel("Speak replies")).toHaveCount(0);
+  const input = page.getByLabel("Message Genie");
+  await input.fill("keep this");
+  const record = button(page, "Record voice message");
+  const error = page.locator(".voice-error");
+  await page.evaluate(() => (document.documentElement.dataset.mode = "denied"));
+  await record.click();
+  await expect(error).toContainText("Microphone access denied");
+  await page.evaluate(() => (document.documentElement.dataset.mode = "empty"));
+  await record.click();
+  await button(page, "Stop recording").click();
+  await expect(error).toContainText("No audio");
+  expect(calls).toBe(0);
+  await page.evaluate(() => (document.documentElement.dataset.mode = "normal"));
+  await record.click();
+  await expect(button(page, "Stop recording")).toBeVisible();
+  await page.clock.fastForward(5000);
+  await expect(page.locator(".voice-state")).toContainText(/0:0[56]/);
+  await page.clock.fastForward(25000);
+  await expect(error).toContainText("transcribe");
+  expect(calls).toBe(1);
+  await expect(input).toHaveValue("keep this");
+  expect(paths).not.toContain("/api/chat");
+  await geometry(page);
+});
+test("invite opens through signup, friends can edit their own dishes and only the host confirms", async ({
+  page,
+  browser,
+}) => {
+  await screen(page, 390);
+  await signup(page);
+  await send(page, "order D2114");
+  const tab = page.locator("nav button").filter({ hasText: "Cart" });
+  await tab.click();
+  await button(page, "Start group order").click();
+  const link = page.getByLabel("Invite link");
+  await expect(link).toBeVisible();
+  const url = await link.inputValue();
+  expect(url).toContain("#group=");
+  await page.context().grantPermissions(["clipboard-write", "clipboard-read"]);
+  await button(page, "Copy link").click();
+  await expect(button(page, "Copied")).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(url);
+  await expect(page.getByText(/Invite expires/)).toBeVisible();
+  const add = (p: Page) =>
+    p
+      .getByRole("region", { name: "Group menu" })
+      .getByRole("button", { name: /Add 1 × Masala Dosa from/ })
+      .first();
+  await add(page).click();
+  await expect(button(page, "Review group order")).toBeEnabled();
+  const guest = await browser.newPage({
+    viewport: { width: 360, height: 800 },
+  });
+  try {
+    await guest.clock.install();
+    await signup(guest, url);
+    await expect(guest.getByRole("region", { name: "Host" })).toContainText(
+      "Masala Dosa",
+    );
+    await expect(
+      guest.getByRole("region", { name: "Host" }).getByRole("button"),
+    ).toHaveCount(0);
+    await expect(button(guest, "Review group order")).toBeDisabled();
+    await expect(guest.getByLabel("Invite link")).toHaveCount(0);
+    await expect(
+      guest.getByRole("region", { name: "Group menu" }),
+    ).not.toContainText("Chettinad Chicken");
+    await expect(
+      guest.getByRole("region", { name: "Group menu" }),
+    ).not.toContainText("Lemon Rice");
+    const denied = await guest.evaluate(async () => {
+      const group_invite = new URLSearchParams(location.hash.slice(1)).get(
+        "group",
+      );
+      const call = (path: string, fields: object = {}) =>
+        fetch("/api/groups/" + path, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ group_invite, ...fields }),
+        });
+      const { data } = await (await call("view")).json();
+      const change = (participant_user_id: string, dish_id: string) =>
+        call("items", {
+          participant_user_id,
+          dish_id,
+          quantity: 2,
+          expected_version: data.version,
+        });
+      return [
+        (await change(data.owner_user_id, "D2101")).status,
+        (await call("preview")).status,
+        (await (await change(data.participant_user_id, "D2103")).json()).code,
+        (await (await change(data.participant_user_id, "D2121")).json()).code,
+      ];
+    });
+    expect(denied).toEqual([403, 403, "ALLERGEN", "DIET"]);
+    await add(guest).click();
+    const mine = guest.getByRole("region", { name: "Your group items" });
+    await mine.getByRole("button", { name: /Increase/ }).click();
+    await expect(mine).toContainText("2 ×");
+    await geometry(guest);
+    await mine.getByRole("button", { name: /Remove/ }).click();
+    await expect(mine).toContainText("No dishes yet");
+    await add(guest).click();
+    await expect(mine).toContainText("1 ×");
+    await page.bringToFront();
+    await expect(page.locator(".group-member")).toHaveCount(2, {
+      timeout: 12000,
+    });
+    await geometry(page);
+    await button(page, "Review group order").click();
+    const modal = page.getByRole("dialog", { name: "Group checkout" });
+    await expect(modal).toContainText("2 ×");
+    await modal.getByRole("button", { name: "Confirm order" }).click();
+    await expect(page.locator("nav [aria-current]")).toHaveText("Orders");
+    await expect(page.locator(".scroll article progress")).toBeVisible();
+    await expect(tab).toContainText("1");
+    await guest.bringToFront();
+    await expect(guest.getByText(/Group order placed/)).toBeVisible({
+      timeout: 12000,
+    });
+    await guest.clock.fastForward(2 * 60 * 60 * 1000 + 1000);
+    await expect(guest.getByText(/invite is no longer active/)).toBeVisible();
+  } finally {
+    await guest.close();
+  }
+});
+test("right now starter uses the city forecast and falls back to IST when unavailable", async ({
+  page,
+}) => {
+  await screen(page, 360);
+  await signup(page);
+  await button(page, "Suggest for right now").click();
+  const answer = page.locator(".answer").last();
+  await expect(answer).toContainText("ideas for Bengaluru");
+  if (process.env.TWIGGY_WEATHER_FIXTURE)
+    await expect(answer).toContainText("19°C and rainy");
+  await expect(answer.locator(".dish").first()).toBeVisible();
+  await button(page, "Settings").click();
+  await page.locator('select[name="city"]').selectOption("Mumbai");
+  await button(page, "Save preferences").click();
+  await send(page, "What should I eat right now?");
+  await expect(answer).toContainText("ideas for Mumbai");
+  if (process.env.TWIGGY_WEATHER_FIXTURE)
+    await expect(answer).toContainText("Mumbai · IST");
+  await expect(answer.locator(".dish").first()).toBeVisible();
+  await expect(page.locator("nav .cart-count")).toHaveText("0");
+  await geometry(page);
+});
 test("responsive preview stays visible, approval survives refresh, cancellation is explicit", async ({
   page,
 }) => {

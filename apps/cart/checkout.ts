@@ -14,6 +14,7 @@ import {
   type Result,
 } from "../../lib/schema";
 import type { z } from "zod";
+import { groupSnapshot, lockGroup } from "./groups";
 type User = {
   id: string;
   profile: Profile;
@@ -193,7 +194,7 @@ async function suggestUsual(db: DB, u: User, extra?: Rules) {
   check(!Object.keys(u.lines).length, "CART_NOT_EMPTY");
   const history = await db.query(
     `with recent as (
-       select placed,snapshot from checkout.orders where uid=$1 and cancelled is null
+       select placed,snapshot from checkout.orders where uid=$1 and group_id is null and cancelled is null
        and placed+schedule[5]*interval '1 second' <= clock_timestamp()
        order by placed desc limit 10
      )
@@ -234,6 +235,7 @@ async function run(
   t: Tool,
   raw: unknown,
   ranks: Map<string, number>,
+  group?: Awaited<ReturnType<typeof lockGroup>>,
 ) {
   const uid = u.id;
   if (t === "search_restaurants") {
@@ -304,8 +306,28 @@ async function run(
     check(t !== "cancel_order" || row.cancelled, "TOO_LATE");
     return renderOrder(row);
   }
-  const source = a.context || "external";
-  if (t === "add_to_cart" || t === "preview_order") {
+  const source = group ? "group:" + group.id : a.context || "external";
+  const shared = group ? await groupSnapshot(db, group, a.uid) : undefined;
+  if (group && shared) {
+    check(!group.order_id, "GROUP_CLOSED");
+    u.profile = shared.host.profile;
+    u.revision = group.revision;
+    if (t === "preview_order") {
+      const args = inputs.preview_order.parse(raw);
+      check(
+        !args.usual && !args.constraints && !args.order_budget,
+        "INVALID_INPUT",
+        422,
+      );
+      check(
+        !args.expected_version || args.expected_version === u.revision,
+        "STALE_CART",
+      );
+      check(shared.cart.can_preview, shared.cart.issues[0] ?? "EMPTY_CART");
+      return preview(shared.cart, fingerprint(shared.stamp));
+    }
+  }
+  if (!group && (t === "add_to_cart" || t === "preview_order")) {
     const usual =
       t === "preview_order" && inputs.preview_order.parse(raw).usual;
     const x: z.infer<typeof inputs.add_to_cart> = inputs[t].parse(raw);
@@ -367,21 +389,40 @@ async function run(
       "update checkout.users set lines=$2,rules=$3,revision=$4 where id=$1",
       [uid, u.lines, u.rules, u.revision],
     );
-    await db.query(
-      "update checkout.previews set void=true where uid=$1 and not used and not void",
-      [uid],
-    );
-    if (t === "add_to_cart") return c;
+    if (t === "add_to_cart") {
+      await invalidate();
+      return c;
+    }
     check(c.can_preview, "EMPTY_CART");
+    return preview(
+      c,
+      fingerprint([snapshot, u.version, quoted.rules]),
+      suggestion,
+    );
+  }
+  function invalidate() {
+    return db.query(
+      "update checkout.previews set void=true where uid=$1 and group_id is not distinct from $2::uuid and not used and not void",
+      [uid, group?.id],
+    );
+  }
+  async function preview(
+    c: Result<"view_cart">,
+    stamp: string,
+    suggestion?: unknown,
+  ) {
+    await invalidate();
     const row = (
       await db.query(
-        "insert into checkout.previews(uid,source,revision,fingerprint,suggestion) values($1,$2,$3,$4,$5) returning id,expires",
+        "insert into checkout.previews(uid,source,revision,fingerprint,suggestion,group_id,expires) values($1,$2,$3,$4,$5,$6,least(clock_timestamp()+interval '5 minutes',$7::timestamptz)) returning id,expires",
         [
           uid,
           source,
           u.revision,
-          fingerprint([snapshot, u.version, quoted.rules]),
+          stamp,
           suggestion,
+          group?.id,
+          group?.expires_at,
         ],
       )
     ).rows[0];
@@ -389,7 +430,7 @@ async function run(
       confirmation_id: row.id,
       expires_at: row.expires.toISOString(),
       cart: c,
-      restaurant_name: snapshot.name,
+      restaurant_name: c.restaurant_name,
       city: u.profile.city,
       masked_destination: "•••, " + u.profile.city,
       total: c.total,
@@ -417,11 +458,12 @@ async function run(
     u.lines = row.suggestion.lines;
     u.rules = row.suggestion.rules;
   }
-  const snapshot = await cart(db, u),
+  const snapshot = shared ?? (await cart(db, u)),
     c = snapshot.cart;
   check(
     c.can_preview &&
-      row.fingerprint === fingerprint([snapshot, u.version, u.rules]),
+      row.fingerprint ===
+        fingerprint(shared?.stamp ?? [snapshot, u.version, u.rules]),
     "STALE_CART",
   );
   if (c.total > 2000 && !x.challenge_id) {
@@ -455,16 +497,17 @@ async function run(
   );
   const order = (
     await db.query(
-      "insert into checkout.orders(uid,preview,snapshot,cart_revision) values($1,$2,$3,$4) returning *,clock_timestamp() stamp",
+      "insert into checkout.orders(uid,preview,snapshot,cart_revision,group_id) values($1,$2,$3,$4,$5) returning *,clock_timestamp() stamp",
       [
         uid,
         row.id,
         {
           ...c,
-          restaurant_name: snapshot.name,
+          restaurant_name: c.restaurant_name,
           destination: u.profile.address,
         },
         u.revision,
+        group?.id,
       ],
     )
   ).rows[0];
@@ -478,10 +521,22 @@ async function run(
     })),
   );
   await orm.insert(outbox).values({ orderId: order.id, trace: trace() });
-  await db.query(
-    "update checkout.users set revision=revision+1,lines='{}',rules='{}' where id=$1",
-    [uid],
-  );
+  if (group) {
+    check(
+      (
+        await db.query(
+          "update checkout.group_sessions set order_id=$2 where id=$1 and order_id is null and expires_at>clock_timestamp()",
+          [group.id, order.id],
+        )
+      ).rowCount,
+      "INVITE_EXPIRED",
+      410,
+    );
+  } else
+    await db.query(
+      "update checkout.users set revision=revision+1,lines='{}',rules='{}' where id=$1",
+      [uid],
+    );
   return renderOrder(order);
 }
 export async function execute(
@@ -493,9 +548,13 @@ export async function execute(
   const x = inputs[t].parse(raw),
     hash = permission(t, x);
   return tx(async (db) => {
+    const group =
+      "group_invite" in x && x.group_invite
+        ? await lockGroup(db, a, x.group_invite, true)
+        : undefined;
     const u: User = (
       await db.query(
-        `select id,profile,version,cart_id,revision,lines,rules from checkout.users where id=$1 ${["search_restaurants", "get_menu", "track_order"].includes(t) ? "" : "for update"}`,
+        `select id,profile,version,cart_id,revision,lines,rules from checkout.users where id=$1 ${group || ["search_restaurants", "get_menu", "track_order"].includes(t) ? "" : "for update"}`,
         [a.uid],
       )
     ).rows[0];
@@ -529,7 +588,7 @@ export async function execute(
     }
     const key =
       "idempotency_key" in x && x.idempotency_key
-        ? (a.context || "external") + ":" + x.idempotency_key
+        ? (group?.id || a.context || "external") + ":" + x.idempotency_key
         : null;
     if (key) {
       const prior = (
@@ -545,7 +604,7 @@ export async function execute(
           : prior.result;
       }
     }
-    const result = await run(db, u, a, t, x, ranks);
+    const result = await run(db, u, a, t, x, ranks, group);
     const data = "code" in result ? result : outputs[t].parse(result);
     if (key)
       await db.query(

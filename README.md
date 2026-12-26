@@ -4,6 +4,8 @@ Order simulated meals in six Indian cities through a web assistant or an MCP cli
 
 See [Connect a remote assistant](#connect-a-remote-assistant) for a test token and the eight tools. See [Hybrid planning and evaluation](#hybrid-planning-and-evaluation) for local benchmarks with and without Gemini.
 
+See the [project checklist](TODO.md) for implementation status, remaining work and hosted verification.
+
 ## Run locally
 
 Use Node 24, pnpm 11.25.0, Docker Compose v2, OpenSSL and free ports 3000, 4100–4106, 55432, 55672 and 56379. Run commands from the repository root. The sample database is disposable. Keep hosted credentials out of the local test environment.
@@ -34,6 +36,40 @@ Chat restores up to 20 exchanges on reload using a per-tab session ID scoped to 
 Try “Show my preferences”, “I’m vegetarian”, “Remember I’m allergic to peanuts”, “Set my city to Pune”, “Set my spice level to 2”, “Set my default budget to ₹300” or “Be concise”. Only explicit settings requests can invoke the internal `update_user_preferences` action. It sends a version-checked patch to identity and streams a `preferences` event to Settings. The eight MCP commerce tools are unchanged. “Something under ₹200 right now” applies to the current search. “Clear my budget limit” uses the app ceiling of ₹1,00,000. “Reset my preferences” restores ₹500, spice up to 5 and friendly replies, keeping the location, excluded allergens and any vegan or Jain diet. Otherwise it defaults to vegetarian. Changing city requires an empty cart and recentres the pin.
 
 Genie can run without a provider using an English and Hinglish parser, dish IDs, menu choices and explicit controls. For Gemini 3.5 Flash-Lite, configure the server with a Google AI Studio key, `GENIE_MODEL=gemini-3.5-flash-lite`, its matching price record, and a positive daily budget. This sends the current food request, up to 12 complete recent user and Genie exchanges, a rolling topic and restaurant summary, ordering preferences, cart summary and recently referenced dishes to Google. The profile projection excludes the address, coordinates and credentials. Avoid private details in messages. The AI SDK requests a typed read-only proposal. The controller owns writes and approval handling. Unsupported language can require clarification. The provider benchmark below exercises the local gateway. Repeat the acceptance run on each deployment.
+
+### Group orders
+
+Open **Cart** and choose **Start group order**. An empty cart opens a restaurant picker. If you already have items, the group starts at that restaurant. The shared cart starts empty, and your personal cart and preview stay separate. Copy the invite and share it with friends. The link lasts two hours. Anyone signed in with the link can see the shared dishes, so share it privately.
+
+The cart refreshes every five seconds while visible. Each person can change only their own servings. Twiggy checks each participant’s saved diet, listed allergens, spice limit and subtotal budget. The host’s budget caps the full order, and the host’s delivery pin determines the ETA. Review other participants’ dishes before sharing food. Twiggy has no cross-contact data.
+
+Only the host can review and confirm. Changes invalidate the previous quote. The preview lasts at most five minutes and never outlives the invite. Orders above ₹2,000 require a second approval. The host can track the simulated delivery in **Orders**. Friends see when the order is placed.
+
+The authenticated JSON endpoints use POST. The invite travels in the request body. Use the returned version for each edit.
+
+| Endpoint | Required fields |
+| --- | --- |
+| `/api/groups` | `restaurant_id` |
+| `/api/groups/view` | `group_invite` |
+| `/api/groups/items` | `group_invite`, your `participant_user_id`, `dish_id`, absolute `quantity` (0 removes), `expected_version` |
+| `/api/groups/preview` | `group_invite`. Include `expected_version` to check freshness. |
+| `/api/groups/orders` | `group_invite`, `confirmation_id`, plus `challenge_id` after a second approval request |
+
+The existing MCP tools `preview_order` and `place_order` also accept the optional `group_invite`. Keep invite and confirmation values private.
+
+### Suggestions for right now
+
+Choose **Suggest for right now** or ask “What should I eat right now?”. Genie uses IST breakfast from 05:00, lunch from 11:00, evening snacks from 16:00, dinner from 19:00 and late-night bites from 23:00. It sends city-centre coordinates to [Open-Meteo](https://open-meteo.com/en/docs) and caches validated current conditions in Redis for 15 minutes. The forecast request times out after 1.5 seconds. Without weather, the time slot still guides recommendations.
+
+Rain and temperatures at or below 20°C favor warming food. Temperatures at or above 30°C favor refreshing dishes. Quick options rank higher late at night. These preferences only reorder eligible results. The starter never adds anything to the cart.
+
+### Voice and Hinglish
+
+On HTTPS or localhost, press the microphone, allow access and say “Sweet Corner 85 ka menu dikhao”. Press Stop or wait 30 seconds. Check the editable transcript, especially quantities, exclusions and prices, then press Send. Even a transcript of “yes” stays in the draft. Checkout still requires a current preview and explicit approval, twice above ₹2,000. **Speak replies** uses browser speech synthesis when available and stops the previous reply on the next turn.
+
+Try “Kuch halka dikhao”, “Mera cart dikhao”, “Mera budget kitna hai?” or “Mera order kahan hai?”. After an over-budget quote, “Sirf is order ke liye allow karo” applies only to that order. “Budget ₹800 kar do” changes your saved budget.
+
+The signed-in browser posts base64 WebM/Opus or MP4 audio to `POST /api/voice/transcribe` through the gateway. The decoded limit is 5 MiB. The agent sends the recording to Gemini and returns an editable transcript. Twiggy does not store recordings or save unsent transcripts in chat history. Voice requires `GOOGLE_GENERATIVE_AI_API_KEY` and an audio-capable `GENIE_MODEL` on the agent. Transcriptions share the daily model call and spend limits and have a per-user limit of 10 per minute. Set the optional `audio` input rate in `MODEL_PRICING_JSON` in USD per million tokens when it differs from `input`. The reservation defaults to the text input rate.
 
 ### Adding several dishes and adjusting a budget
 

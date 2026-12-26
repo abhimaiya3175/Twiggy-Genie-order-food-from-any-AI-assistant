@@ -27,6 +27,9 @@ try {
       "select * from agent.turns limit 0",
     ],
     cart: [
+      "select * from checkout.group_sessions limit 0 for update",
+      "select participant_user_id,dish_id,quantity from checkout.group_items limit 0",
+      "update checkout.group_sessions set revision=revision+1 where false",
       "select id,profile,version,cart_id,revision,lines,rules from checkout.users limit 0 for update",
       "select r.info,d.info,r.xmin,d.xmin from catalogue.restaurants r join catalogue.dishes d on r.id=d.rid limit 0 for share of r,d",
       "select id,uid,expires,kind,context,permit from identity.tokens limit 0 for update",
@@ -40,6 +43,7 @@ try {
     order: ["select * from checkout.orders limit 0"],
     worker: ["select * from checkout.outbox limit 0 for update"],
     identity: [
+      "delete from checkout.group_sessions where expires_at<now() and false",
       "select * from checkout.users limit 0",
       "select profile,version from checkout.users where id is not null limit 0 for update",
     ],

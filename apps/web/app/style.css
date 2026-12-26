@@ -755,6 +755,7 @@ aside {
   align-items: flex-end;
 }
 .composer textarea {
+  min-width: 0;
   padding: 9px 0;
   resize: none;
   outline: none;
@@ -777,6 +778,56 @@ aside {
 }
 .compose-area small {
   margin-top: 10px;
+}
+.voice-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px 10px;
+  flex-wrap: wrap;
+}
+.voice-footer label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  padding: 7px 0;
+  cursor: pointer;
+  color: var(--green);
+}
+.voice-footer small {
+  margin-top: 0;
+}
+.mic {
+  color: var(--green);
+  background: var(--paper);
+  flex-shrink: 0;
+}
+.mic.recording,
+.voice-error {
+  color: var(--bad);
+  background: #fee2e2;
+}
+.voice-state,
+.voice-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  border-radius: 8px;
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  font-variant-numeric: tabular-nums;
+}
+.voice-state {
+  background: #f3f7f1;
+  color: var(--green);
+}
+.record-light {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--bad);
 }
 .notice {
   margin-block: 12px;
@@ -1726,6 +1777,37 @@ dialog.sheet {
 .cart-page {
   max-width: 760px;
   margin: 0 auto;
+}
+.group .invite {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.group .invite label {
+  flex: 1 1 210px;
+  min-width: 0;
+}
+.group-member {
+  padding: 12px;
+  border: 1px solid var(--edge);
+  background: var(--paper);
+  border-radius: 8px;
+}
+.group h2 {
+  margin: 6px 0;
+}
+.group .quiet {
+  align-self: flex-start;
+}
+.group .dish {
+  flex-wrap: wrap;
+}
+.group .dish > div:first-child {
+  flex: 1 1 170px;
+}
+.group .line {
+  flex-wrap: wrap;
 }
 .receipt {
   display: grid;

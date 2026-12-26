@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import {
   Sparkles,
+  CloudSun,
   ArrowUp,
   Plus,
   Flame,
@@ -16,6 +17,9 @@ import {
   LoaderCircle,
   Activity as Pulse,
   ArrowUpRight,
+  Mic,
+  Square,
+  X,
 } from "lucide-react";
 import type { Tool } from "../../../packages/contracts";
 import {
@@ -34,9 +38,11 @@ import {
 import { Review } from "./checkout";
 import { DishCard } from "./menu";
 import { Feast } from "./art";
+import { useVoice } from "./voice";
 
 const prompts = [
   ["Browse menus", BookOpen, "honey"],
+  ["Suggest for right now", CloudSun, "mint"],
   ["Suggest something light", Leaf, "mint"],
   ["Track my order", Clock3, "coral"],
   ["Show my preferences", SlidersHorizontal, "pink"],
@@ -113,6 +119,7 @@ function ToolLog({
 }
 
 export function Chat({
+  active,
   cart,
   orders,
   account,
@@ -127,6 +134,7 @@ export function Chat({
   restored,
   jump,
 }: {
+  active: boolean;
   cart: Cart;
   orders: Order[];
   account: Account;
@@ -144,6 +152,15 @@ export function Chat({
   const area = useRef<HTMLDivElement>(null),
     composer = useRef<HTMLTextAreaElement>(null);
   const [text, setText] = useState("");
+  const voice = useVoice(active, turns.at(-1), (transcript) => {
+    // The composer remains read-only during capture, so its draft cannot race the transcript.
+    const next = [text.trimEnd(), transcript].filter(Boolean).join(" ");
+    if (next.length > 2000) throw new Error("Draft too long");
+    setText(next);
+    composer.current?.focus();
+  });
+  const recording = voice.phase === "recording";
+  const dictating = voice.phase !== "idle";
   const menuScroll = useRef<{ top: number; turn: string; jump: number } | null>(
     null,
   );
@@ -187,7 +204,7 @@ export function Chat({
     return () => observer.disconnect();
   }, [turns, jump, preview, streaming]);
   const submit = () => {
-    if (!text.trim() || busy) return;
+    if (!text.trim() || busy || dictating) return;
     send(text.trim());
     setText("");
   };
@@ -200,7 +217,7 @@ export function Chat({
             Genie chat
           </h2>
           <button
-            disabled={busy}
+            disabled={busy || dictating}
             onClick={() => {
               setText("");
               start();
@@ -410,6 +427,25 @@ export function Chat({
         )}
       </div>
       <div className="compose-area">
+        {voice.error && (
+          <p className="voice-error" role="alert">
+            {voice.error}
+          </p>
+        )}
+        {dictating && (
+          <div className="voice-state" role="status">
+            {recording ? (
+              <>
+                <span className="record-light" />
+                Recording · 0:{String(voice.elapsed).padStart(2, "0")} / 0:30
+              </>
+            ) : voice.phase === "permission" ? (
+              "Waiting for microphone access…"
+            ) : (
+              "Transcribing with Gemini…"
+            )}
+          </div>
+        )}
         <form
           className="composer"
           onSubmit={(e) => {
@@ -423,6 +459,7 @@ export function Chat({
             placeholder="Ask Genie for a meal…"
             rows={1}
             maxLength={2000}
+            readOnly={dictating}
             value={text}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
@@ -437,17 +474,51 @@ export function Chat({
             }}
           />
           <button
-            disabled={!text.trim() || busy}
+            type="button"
+            className={"icon mic" + (recording ? " recording" : "")}
+            disabled={busy && !dictating}
+            title="Record up to 30 seconds. Audio goes to Gemini for transcription. Review before sending."
+            aria-label={
+              recording
+                ? "Stop recording"
+                : dictating
+                  ? "Cancel voice input"
+                  : "Record voice message"
+            }
+            onClick={() => void voice.record()}
+          >
+            {recording ? (
+              <Square fill="currentColor" />
+            ) : dictating ? (
+              <X />
+            ) : (
+              <Mic />
+            )}
+          </button>
+          <button
+            disabled={!text.trim() || busy || dictating}
             className="primary icon"
             aria-label="Send"
           >
             {streaming ? <LoaderCircle className="spin" /> : <ArrowUp />}
           </button>
         </form>
-        <small>
-          <ShieldCheck />
-          Simulation only · Checks listed allergens only
-        </small>
+        <div className="voice-footer">
+          <small>
+            <ShieldCheck />
+            Simulation only · Checks listed allergens only
+          </small>
+          {voice.available && (
+            <label>
+              <input
+                type="checkbox"
+                checked={voice.speak}
+                onChange={(e) => voice.setSpeak(e.currentTarget.checked)}
+              />
+              Speak replies
+            </label>
+          )}
+        </div>
       </div>
     </div>
   );

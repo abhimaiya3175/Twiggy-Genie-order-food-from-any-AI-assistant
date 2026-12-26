@@ -83,6 +83,20 @@ export const filters = rules.extend(
     .partial().shape,
 );
 export type Filters = z.infer<typeof filters>;
+export const invite = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+const groupInvite = invite
+  .optional()
+  .describe(
+    "Shared cart invite. Only its owner may review or confirm the group order.",
+  );
+export const groupCreate = z.strictObject({ restaurant_id: rid });
+export const groupView = z.strictObject({ group_invite: invite });
+export const groupEdit = groupView.extend({
+  expected_version: int,
+  participant_user_id: id,
+  dish_id: did,
+  quantity: z.int().min(0).max(20),
+});
 const write = {
   order_budget: money
     .optional()
@@ -141,12 +155,14 @@ export const inputs = {
     .describe("Read current cart and version. No arguments."),
   preview_order: z.strictObject({
     ...write,
+    group_invite: groupInvite,
     usual: z
       .literal(true)
       .optional()
       .describe("Preview an opted-in usual order with an empty cart"),
   }),
   place_order: z.strictObject({
+    group_invite: groupInvite,
     confirmation_id: id.describe(
       "Unexpired preview ID, only after user consent",
     ),

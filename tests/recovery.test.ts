@@ -1,10 +1,41 @@
 import "./guard";
 import { expect, it, vi } from "vitest";
-import { user, request } from "./client";
+import { user, request, base } from "./client";
 import { simulate, relay, consume } from "../apps/worker";
 import { pool } from "../lib/db";
 import { verifyPacket } from "../packages/sdk";
 import type { ConfirmChannel, ConsumeMessage } from "amqplib";
+it("pushes the delivered order and its complete status history on the real SSE stream", async () => {
+  const token = await user();
+  await request("cart/items", token, { dish_id: "D2114" });
+  const { confirmation_id } = (await request("orders/preview", token, {})).data;
+  const { order_id } = (await request("orders", token, { confirmation_id }))
+    .data;
+  const stream = await fetch(base + "/api/orders/" + order_id + "/events", {
+    headers: { authorization: "Bearer " + token },
+    signal: AbortSignal.timeout(15000),
+  });
+  expect(stream.headers.get("content-type")).toContain("text/event-stream");
+  await pool.query(
+    "update checkout.orders set placed=now()-interval '100 seconds' where id=$1",
+    [order_id],
+  );
+  const events = (await stream.text())
+    .split("\n\n")
+    .filter((x) => x.includes("event: order"))
+    .map((x) => JSON.parse(x.split("data: ")[1]));
+  expect(events[0].status).toBe("PLACED");
+  expect(events.at(-1).status).toBe("DELIVERED");
+  expect(
+    events.at(-1).history.map((x: { status: string }) => x.status),
+  ).toEqual([
+    "PLACED",
+    "ACCEPTED",
+    "PREPARING",
+    "OUT_FOR_DELIVERY",
+    "DELIVERED",
+  ]);
+}, 25000);
 it("rejects unsigned private calls and forged actors", async () => {
   const r = await fetch("http://127.0.0.1:4103/rpc", {
     method: "POST",

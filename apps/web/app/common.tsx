@@ -87,6 +87,13 @@ export function Brand() {
   );
 }
 const reasons: Record<string, string> = {
+  INVALID_INVITE: "This invite isn’t valid. Ask the host for the full link.",
+  INVITE_EXPIRED: "This group invite expired. Ask the host for a new link.",
+  OWN_ITEMS_ONLY: "You can only change your own dishes.",
+  OWNER_ONLY: "Only the host can check out this group order.",
+  GROUP_LOCATION:
+    "The host’s delivery city has changed. Start a new group order.",
+  GROUP_CLOSED: "This group order has already been placed.",
   INVALID_LOGIN:
     "The email or password didn’t match. Check your details and try again.",
   EMAIL_TAKEN: "This email already has an account. Try logging in.",

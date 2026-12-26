@@ -179,6 +179,7 @@ function validateRole(role: Role, mode: Service) {
       date: z.iso.date(),
       input: z.number().positive(),
       cached: z.number().nonnegative(),
+      audio: z.number().positive().optional(),
       output: z.number().positive(),
     });
     if (!prices.safeParse(card).success)

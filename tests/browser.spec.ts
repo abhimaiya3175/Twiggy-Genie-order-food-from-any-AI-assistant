@@ -3,6 +3,7 @@ import { test, expect } from "@playwright/test";
 test("mobile signup, edit cart through MCP, consent and pushed tracking", async ({
   page,
 }) => {
+  test.setTimeout(155000);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");
   const email = crypto.randomUUID() + "@example.org";
@@ -23,12 +24,37 @@ test("mobile signup, edit cart through MCP, consent and pushed tracking", async 
     page.getByText("2 × Mysore", { exact: false }).first(),
   ).toBeVisible();
   await expect(page.getByText("Recent orders")).toHaveCount(0);
+  // Observe real server events and rule out the single-order polling fallback.
+  const polls: string[] = [];
+  page.on("request", (req) => {
+    if (/\/api\/orders\/[a-f\d-]+$/.test(req.url())) polls.push(req.url());
+  });
+  const connected = page.waitForResponse(
+    (res) =>
+      res.url().endsWith("/events") &&
+      res.headers()["content-type"]?.includes("text/event-stream"),
+  );
   await confirm.click();
+  await connected;
+  const badge = page
+    .getByRole("log", { name: "Conversation" })
+    .locator(".answer .chat-status");
+  await expect(badge).toContainText("Placed");
   const bar = page.getByLabel("Open cart and orders");
   await expect(bar).toContainText("Placed");
   await expect(bar).toContainText("Accepted", {
     timeout: 17000,
   });
+  for (const status of [
+    "Accepted",
+    "Preparing",
+    "Out for delivery",
+    "Delivered",
+  ]) {
+    await expect(badge).toContainText(status, { timeout: 48000 });
+    await expect(badge).toBeVisible();
+  }
+  expect(polls).toEqual([]);
   await page.getByTitle("Log out").click();
   await page.getByText("Have an account? Log in").click();
   await page.getByLabel("Email").fill(email);

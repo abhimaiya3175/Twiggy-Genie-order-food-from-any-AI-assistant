@@ -31,7 +31,9 @@ export function fail(e: unknown) {
     },
   );
 }
-export async function bounded(req: Request) {
+export const maxAudioBytes = 5 * 1024 * 1024;
+export const voiceBodyLimit = 4 * Math.ceil(maxAudioBytes / 3) + 1024;
+export async function bounded(req: Request, limit = 65536) {
   check(
     req.headers.get("content-type")?.split(";")[0].trim() ===
       "application/json",
@@ -46,7 +48,7 @@ export async function bounded(req: Request) {
     const { done, value } = await reader.read();
     if (done) break;
     size += value.length;
-    if (size > 65536) {
+    if (size > limit) {
       await reader.cancel();
       throw new Failure("TOO_LARGE", 413);
     }

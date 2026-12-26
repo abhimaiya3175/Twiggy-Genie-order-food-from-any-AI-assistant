@@ -66,6 +66,9 @@ export async function handle(
           "delete from checkout.previews where not used and expires<now()-interval '1 day'",
         );
         await db.query("delete from ops.limits where until_time<now()");
+        await db.query(
+          "delete from checkout.group_sessions where expires_at<now()-interval '1 day'",
+        );
         await db.query("delete from identity.tokens where expires<now()");
         return {
           removed: (

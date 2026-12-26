@@ -1,5 +1,12 @@
 import "reflect-metadata";
-import { Module, Controller, All, Req, Res } from "@nestjs/common";
+import {
+  Module,
+  Controller,
+  All,
+  Req,
+  Res,
+  PayloadTooLargeException,
+} from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
 import {
   FastifyAdapter,
@@ -22,7 +29,7 @@ import {
 } from "../packages/config";
 import { owner, verifyPacket, type Packet } from "../packages/sdk";
 import { pool, check, Failure } from "../lib/db";
-import { fail } from "../lib/http";
+import { fail, voiceBodyLimit } from "../lib/http";
 import { cache } from "../packages/database/cache";
 import { api } from "./gateway/api";
 import { route } from "./gateway/mcp";
@@ -33,6 +40,7 @@ import { handle as order } from "./order/api";
 import { catalogueTool } from "./catalogue/tools";
 import { orderTool } from "./order/tools";
 import { execute } from "./cart/checkout";
+import { groups } from "./cart/groups";
 import { simulate, startWorker } from "./worker";
 const domains = roles.slice(1, 6);
 async function ready(role: Role) {
@@ -87,6 +95,7 @@ async function dispatch(role: Role, p: Packet, signal: AbortSignal) {
   if (role === "identity") return identity(req, p.trace);
   check(p.actor, "UNAUTHORIZED", 401);
   if (role === "agent") return agent(req, p.trace, p.actor);
+  if (role === "cart") return groups(req, p.actor);
   if (role === "order") return order(req, p.trace, p.actor);
   throw new Failure("SCOPE", 403);
 }
@@ -139,6 +148,15 @@ async function serve(role: Role, port: number, address: string) {
             body,
             String(req.headers["x-service-mac"] || ""),
           );
+          if (Buffer.byteLength(body) > 524288)
+            check(
+              role === "agent" &&
+                packet.action === "api" &&
+                packet.method === "POST" &&
+                packet.path === "/api/voice/transcribe",
+              "TOO_LARGE",
+              413,
+            );
           response = await context.run(packet, () =>
             dispatch(role, packet, abort.signal),
           );
@@ -171,15 +189,36 @@ async function serve(role: Role, port: number, address: string) {
   }
   @Module({ controllers: [Transport] })
   class App {}
+  const normalLimit = role === "gateway" ? 65536 : 524288;
   const adapter = new FastifyAdapter({
-    bodyLimit: role === "gateway" ? 65536 : 524288,
+    bodyLimit: normalLimit,
     requestTimeout: 60000,
     trustProxy: process.env.TRUSTED_PROXIES?.split(",") || false,
   });
   const server = adapter.getInstance();
   server.removeAllContentTypeParsers();
-  server.addContentTypeParser("*", { parseAs: "string" }, (_req, body, done) =>
-    done(null, body),
+  // Enforce the public limit while reading, including chunked uploads. The
+  // signed agent envelope needs room for the JSON body and RPC metadata.
+  server.addContentTypeParser(
+    "*",
+    async (req: FastifyRequest, payload: Readable) => {
+      const limit =
+        req.method !== "POST"
+          ? normalLimit
+          : role === "gateway" && req.url === "/api/voice/transcribe"
+            ? voiceBodyLimit
+            : role === "agent" && req.url === "/rpc"
+              ? voiceBodyLimit + 16384
+              : normalLimit;
+      const chunks: Buffer[] = [];
+      let bytes = 0;
+      for await (const chunk of payload) {
+        bytes += chunk.length;
+        if (bytes > limit) throw new PayloadTooLargeException();
+        chunks.push(chunk);
+      }
+      return Buffer.concat(chunks).toString("utf8");
+    },
   );
   const app = await NestFactory.create<NestFastifyApplication>(App, adapter, {
     bodyParser: false,

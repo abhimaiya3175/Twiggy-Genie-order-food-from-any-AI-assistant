@@ -14,10 +14,14 @@ if (
   )
 )
   throw Error("Use a local database or the isolated Neon preview");
-export const start = () => [
-  spawn(process.execPath, ["--import", "tsx", "apps/service.ts"], {
-    stdio: "inherit",
-  }),
+export const start = (backendArgs = []) => [
+  spawn(
+    process.execPath,
+    [...backendArgs, "--import", "tsx", "apps/service.ts"],
+    {
+      stdio: "inherit",
+    },
+  ),
   spawn(
     process.execPath,
     [

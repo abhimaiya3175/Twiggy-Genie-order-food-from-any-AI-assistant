@@ -96,6 +96,36 @@ function mockProvider() {
   vi.stubEnv("VERCEL", "");
   return vi.mocked(generateText);
 }
+it("supplies weather and IST context to discovery without granting the model a write or a larger budget", async () => {
+  const generate = mockProvider();
+  generate.mockResolvedValueOnce(
+    response({
+      action: "order",
+      filters: { max_total: 2000, query: "chicken" },
+    }),
+  );
+  const local = {
+    city: "Pune" as const,
+    slot: "evening_snack",
+    conditions: {
+      temperature_2m: 16,
+      rain: 2,
+      weather_code: 61,
+      is_day: 1 as const,
+    },
+    preference: "comfort" as const,
+  };
+  const result = await plan(
+    "Suggest something for this weather",
+    { diet: "veg", max_total: 300 },
+    vi.fn(),
+    { local, cart: [], total: 0, preferences: undefined, recent: [] },
+  );
+  expect(generate.mock.calls[0][0].system).toContain(JSON.stringify(local));
+  expect(result?.browse).toBe(true);
+  expect(result?.filters).toMatchObject({ diet: "veg", max_total: 300 });
+  expect(result?.filters.query).toBeUndefined();
+});
 it("does not treat descriptions as required menu words or enter browse on a direct meal request", async () => {
   const generate = mockProvider();
   generate.mockResolvedValueOnce(

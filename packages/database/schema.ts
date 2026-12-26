@@ -42,6 +42,7 @@ export const dishes = catalogue.table("dishes", {
 });
 export const confirmations = checkout.table("previews", {
   id: uuid().primaryKey(),
+  groupId: uuid("group_id"),
   uid: uuid(),
   revision: integer(),
   expires: time("expires"),
@@ -51,12 +52,44 @@ export const confirmations = checkout.table("previews", {
 });
 export const orders = checkout.table("orders", {
   id: uuid().primaryKey(),
+  groupId: uuid("group_id"),
   uid: uuid(),
   preview: uuid(),
   snapshot: jsonb(),
   placed: time("placed"),
   total: integer("total_paise"),
 });
+export const groupSessions = checkout.table("group_sessions", {
+  id: uuid().primaryKey().defaultRandom(),
+  inviteHash: text("invite_hash").notNull().unique(),
+  ownerUserId: uuid("owner_user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  restaurantId: text("restaurant_id")
+    .notNull()
+    .references(() => restaurants.id),
+  expiresAt: time("expires_at").notNull(),
+  revision: integer().notNull().default(1),
+  orderId: uuid("order_id")
+    .unique()
+    .references(() => orders.id, { onDelete: "cascade" }),
+});
+export const groupItems = checkout.table(
+  "group_items",
+  {
+    groupId: uuid("group_id")
+      .notNull()
+      .references(() => groupSessions.id, { onDelete: "cascade" }),
+    participantUserId: uuid("participant_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    dishId: text("dish_id")
+      .notNull()
+      .references(() => dishes.id),
+    quantity: integer().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.groupId, t.participantUserId, t.dishId] })],
+);
 export const items = checkout.table(
   "order_items",
   {

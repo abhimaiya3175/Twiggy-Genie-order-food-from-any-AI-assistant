@@ -36,7 +36,9 @@ for (const port of [3000, 4100]) {
   probe.close();
   await once(probe, "close");
 }
-const servers = start();
+// Only the isolated local test stack receives the weather fixture.
+const servers = start(["--import", "./tests/weather.mock.mjs"]);
+process.env.TWIGGY_WEATHER_FIXTURE = "1";
 try {
   let ready = false;
   for (let i = 0; i < 480; i++) {

@@ -31,6 +31,9 @@ grant select on catalogue.retrieval_documents to twiggy_catalogue;
 grant update(price_paise) on catalogue.dishes to twiggy_cart;
 grant update(id) on catalogue.restaurants to twiggy_cart;
 grant update(lines,rules,revision) on checkout.users to twiggy_cart;
+grant select,insert,update(revision,order_id) on checkout.group_sessions to twiggy_cart;
+grant select,insert,update(quantity),delete on checkout.group_items to twiggy_cart;
+grant select(expires_at),delete on checkout.group_sessions to twiggy_identity;
 
 grant select,insert,update on checkout.previews to twiggy_cart;
 grant insert,update(cancelled) on checkout.orders to twiggy_cart;

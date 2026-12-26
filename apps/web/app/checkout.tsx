@@ -31,13 +31,13 @@ function spice(x: { min_spice?: number; max_spice?: number }) {
     ? "Spice " + (x.min_spice ?? 0) + "–" + (x.max_spice ?? 5)
     : null;
 }
-function Lines({
+export function Lines({
   cart,
   edit,
   breakdown,
   busy,
 }: {
-  cart: Cart;
+  cart: Pick<Cart, "items" | "total" | "eta_minutes">;
   edit?: Edit;
   breakdown?: boolean;
   busy: boolean;

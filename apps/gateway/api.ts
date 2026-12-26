@@ -1,7 +1,7 @@
 import { z } from "zod";
-import type { Tool } from "../../lib/schema";
+import { groupView, type Tool } from "../../lib/schema";
 import { rate, Failure, origin, check } from "../../lib/db";
-import { bounded, trusted, stream, fail } from "../../lib/http";
+import { bounded, trusted, stream, fail, voiceBodyLimit } from "../../lib/http";
 import {
   remote,
   authenticate,
@@ -24,14 +24,17 @@ export async function handle(req: Request, request_id: string) {
     path === "profile" ||
     path === "eval/token" ||
     path === "cron/cleanup";
-  const agent = path === "chat" || path.startsWith("chat/");
+  const voice = route === "POST voice/transcribe";
+  const group = /^POST groups(?:\/(?:view|items))?$/.test(route);
+  const agent = voice || path === "chat" || path.startsWith("chat/");
   const a = identity ? undefined : await authenticate(req);
   if (a?.kind === "session" && method !== "GET")
     check(req.headers.get("origin") === origin(), "ORIGIN", 403);
   if (a) await rate("api" + a.uid, 180);
-  if (identity || agent || route === "GET orders") {
+  if (route === "POST groups" && a) await rate("groups:" + a.uid, 10);
+  if (identity || agent || group || route === "GET orders") {
     const upstream = await remote(
-      identity ? "identity" : agent ? "agent" : "order",
+      identity ? "identity" : agent ? "agent" : group ? "cart" : "order",
       {
         action: "api",
         actor: a,
@@ -39,7 +42,7 @@ export async function handle(req: Request, request_id: string) {
         path: url.pathname + url.search,
         headers: requestHeaders(req, identity),
         body: ["POST", "PATCH"].includes(method)
-          ? await bounded(req)
+          ? await bounded(req, voice ? voiceBodyLimit : undefined)
           : undefined,
       },
       req.signal,
@@ -102,6 +105,13 @@ export async function handle(req: Request, request_id: string) {
       filters: params,
     });
   if (route === "GET cart") return call("view_cart", {});
+  if (route === "POST groups/preview" || route === "POST groups/orders") {
+    groupView.shape.group_invite.parse(body.group_invite);
+    return call(
+      path === "groups/preview" ? "preview_order" : "place_order",
+      body,
+    );
+  }
   if (route === "POST cart/items") {
     if (session)
       check(
