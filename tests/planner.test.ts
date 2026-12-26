@@ -140,6 +140,22 @@ it("limits malformed output to a single additional metered read-only proposal", 
     filters: { query: "masala dosa", city: "Pune", quantity: 1 },
   });
 });
+it("treats model-only settings detection as a clarification without applying its filters", async () => {
+  const generate = mockProvider();
+  generate.mockResolvedValueOnce(
+    response({
+      action: "preferences",
+      filters: { max_total: 999, query: "dosa" },
+    }),
+  );
+  const p = await plan("I want a spending ceiling", {}, vi.fn());
+  expect(generate.mock.calls.at(-1)?.[0].system).toContain(
+    "keep my default budget under ₹300",
+  );
+  expect(p?.needsPreferenceClarification).toBe(true);
+  expect(p?.filters.max_total).toBeUndefined();
+  expect(p?.filters.query).toBeUndefined();
+});
 it("keeps a vague request ambiguous despite a made-up proposal", async () => {
   mockProvider().mockResolvedValueOnce(
     response({

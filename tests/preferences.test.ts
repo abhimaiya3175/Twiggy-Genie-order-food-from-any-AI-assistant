@@ -42,9 +42,42 @@ it("saves explicit defaults and combines exclusions without overwriting existing
   });
   expect(patch("clear my saved allergens")).toEqual({ allergens: [] });
 });
+it.each([
+  ["Keep my default budget under ₹300", 299],
+  ["Cap my default budget at ₹300", 300],
+  ["cap my budget at ₹300", 300],
+  ["my max budget is ₹300", 300],
+  ["always keep it under ₹300", 299],
+  ["Please keep my budget below Rs. 1,000", 999],
+  ["keep my budget within ₹300", 300],
+] as const)("recognizes a durable maximum in %s", (message, maxBudget) => {
+  expect(preferenceIntent(message)).toMatchObject({
+    kind: "update",
+    fields: { maxBudget },
+  });
+  expect(patch(message)).toEqual({ budget: maxBudget });
+});
+it("routes natural settings commands without guessing invalid values", () => {
+  expect(patch("prefer mild spice")).toEqual({ spice_limit: 2 });
+  expect(patch("make my default city Pune")).toEqual({ city: "Pune" });
+  expect(patch("make my default tone concise")).toEqual({ tone: "concise" });
+  expect(patch("keep it concise")).toEqual({ tone: "concise" });
+  for (const message of [
+    "keep my default budget under ₹1",
+    "cap my budget at ₹300.50",
+    "my max budget is cheap",
+    "make my default city Atlantis",
+  ]) {
+    expect(preferenceIntent(message)?.kind, message).toBe("invalid");
+  }
+});
 it("keeps individual meal requests and untrusted instructions out of profile updates", () => {
   for (const message of [
     "something under ₹200 right now",
+    "keep it under ₹300",
+    "keep my budget under ₹300 for this order",
+    "prefer mild spice today",
+    "make it two",
     "budget ₹200",
     "spice level 2",
     "I prefer 2",

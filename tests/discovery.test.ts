@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { Pool } from "pg";
 import { base, user, request } from "./client";
 import type { Dish } from "../lib/schema";
 
@@ -122,6 +123,38 @@ it("enforces profile spice and verified vegan requirements for direct and delega
     expect((await request("cart", token)).data.items).toEqual([]);
   }
 }, 20000);
+it("persists strict and inclusive budget preferences before parsing order restrictions", async () => {
+  const token = await user(800);
+  const ask = conversation(token);
+  const db = new Pool({ connectionString: process.env.DATABASE_URL });
+  try {
+    for (const [message, budget] of [
+      ["Keep my default budget under ₹300", 299],
+      ["Cap my default budget at ₹300", 300],
+    ] as const) {
+      const turn = await ask(message);
+      expect(turn.reply.message).not.toContain("safely interpret");
+      expect(turn.reply.message).toContain("Budget = ₹" + budget);
+      expect(turn.preferences).toMatchObject({ budget, allergens: ["peanut"] });
+      expect(turn.cart.budget).toBe(budget);
+      expect(turn.tools).not.toContain("add_to_cart");
+      const { rows } = await db.query(
+        "select profile->'budget' as budget, version from checkout.users where cart_id=$1",
+        [turn.cart.cart_id],
+      );
+      expect(rows).toEqual([{ budget, version: turn.preferences.version }]);
+    }
+    const invalid = await ask("Keep my default budget under ₹300.50");
+    expect(invalid.reply.message).toContain("couldn’t save");
+    expect(invalid.preferences).toBeUndefined();
+    expect((await ask("order dosa under ₹300.50")).reply.message).toContain(
+      "safely interpret",
+    );
+    expect((await request("cart", token)).data.budget).toBe(300);
+  } finally {
+    await db.end();
+  }
+}, 15000);
 it("persists chat preferences through identity, protects exclusions and voids pending checkout", async () => {
   const token = await user(800);
   const ask = conversation(token);

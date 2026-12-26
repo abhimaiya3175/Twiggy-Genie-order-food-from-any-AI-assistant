@@ -10,6 +10,7 @@ import { exclusions } from "../../lib/policy";
 import { fingerprint } from "../../lib/commerce";
 import { check, Failure, pool } from "../../lib/db";
 import { endpoint } from "../../packages/config";
+import { wholeRupeeLimit } from "./planner";
 
 // An internal agent action. Neither generated prose nor conversation history can request a write.
 export const preferenceInput = z
@@ -115,21 +116,28 @@ export function preferenceIntent(message: string): Intent | undefined {
   const text = s
     .replace(/^remember (?:that )?/, "")
     .replace(
+      /^always keep it (?=under|below|within|less than|at most|up to|no more than)/,
+      "my budget ",
+    )
+    .replace(/^(?:always )?(?:keep|cap|make) (?=my |default |saved )/, "set ")
+    .replace(
       /^(?:set|change|update|save|switch) (?:my )?(?:default |saved )?/,
       "",
     )
-    .replace(/^my (?:default |saved )?/, "");
+    .replace(/^my (?:default |saved )?/, "")
+    .replace(/^prefer /, "i prefer ");
   const diet = text.match(
     /^(?:i'm |i am |diet (?:is |to )?|i eat )(?:a )?(veg(?:etarian)?|non[ -]?veg(?:etarian)?|vegan|jain|eggetarian)$/,
   );
   if (diet && (text !== s || !s.startsWith("diet ")))
     return update({ diet: dietNames[diet[1].replace(/[ -]/g, "")] });
   const budget = text.match(
-    /^(?:max(?:imum)? )?budget(?: limit)? (?:to |is |of )?(?:₹|rs\.?|inr)?\s*(\d+)(?: rupees)?$/,
+    /^(?:max(?:imum)? )?budget(?: limit| cap)? (?:to |is |of )?(?:(under|below|less than|at|within|up to|at most|no more than)\s*)?(?:₹|rs\.?|inr)?\s*(\d+)(?: rupees)?$/,
   );
-  if (budget && text !== s) return update({ maxBudget: Number(budget[1]) });
+  if (budget && text !== s)
+    return update({ maxBudget: wholeRupeeLimit(budget[2], budget[1]) });
   const city = text.match(
-    /^(?:city (?:to |is )?|i live in |i'm based in )([a-z]+)$/,
+    /^(?:city (?:to |is |as )?|i live in |i'm based in )([a-z]+)$/,
   );
   if (city && (text !== s || !s.startsWith("city ")))
     return update({ city: city[1] });
@@ -138,7 +146,9 @@ export function preferenceIntent(message: string): Intent | undefined {
   );
   if (
     spice &&
-    (text !== s || /^i prefer (?:mild|medium|hot|spicy|\d+\/5 spice)\b/.test(s))
+    (text.startsWith("i prefer ")
+      ? /^i prefer (?:mild|medium|hot|spicy|\d+\/5 spice)\b/.test(text)
+      : text !== s)
   )
     return update({ spicePreference: levels[spice[1]] ?? Number(spice[1]) });
   const tone = text.match(
@@ -166,7 +176,8 @@ export function preferenceIntent(message: string): Intent | undefined {
     }
   }
   if (
-    /^(?:remember |(?:set|change|update|save|reset|clear) (?:my )?(?:default |saved )?(?:settings|preferences|allergies|allergens|budget|spice|city|diet|tone|assistant tone|chatbot tone)\b)/.test(
+    (text !== s && /^(?:max(?:imum)? )?budget\b/.test(text)) ||
+    /^(?:remember |(?:always )?(?:set|change|update|save|reset|clear|keep|cap|make) (?:my )?(?:default |saved )?(?:settings|preferences|allergies|allergens|budget|spice|city|diet|tone|assistant tone|chatbot tone)\b)/.test(
       s,
     )
   )

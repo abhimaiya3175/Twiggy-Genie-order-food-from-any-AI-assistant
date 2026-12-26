@@ -578,6 +578,8 @@ export async function chat(actor: Actor, raw: unknown) {
         (data) => send("usage", data),
         memory,
       );
+      if (proposal?.needsPreferenceClarification)
+        return "Which setting should I save? Try “Cap my budget at ₹300” or “Make my default city Pune”.";
       if (!proposal) {
         if (route === "advice")
           return "I can suggest something warm and comforting, compare two dishes or check a local menu. What sounds good?";
