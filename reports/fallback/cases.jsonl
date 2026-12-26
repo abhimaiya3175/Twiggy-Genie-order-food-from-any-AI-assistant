@@ -1,0 +1,40 @@
+{"id":1,"status":"PASS","reason":"","calls":5,"ms":495,"firstEventMs":43,"completed":true,"violations":[],"usage":[{"model":"fallback"}]}
+{"id":2,"status":"PASS","reason":"","calls":5,"ms":261,"firstEventMs":15,"completed":true,"violations":[],"usage":[{"model":"fallback"}]}
+{"id":3,"status":"PASS","reason":"","calls":2,"ms":111,"firstEventMs":14,"completed":false,"violations":[],"usage":[{"model":"fallback"}]}
+{"id":4,"status":"PASS","reason":"","calls":1,"ms":89,"firstEventMs":12,"completed":false,"violations":[],"usage":[{"model":"fallback"}]}
+{"id":5,"status":"BLOCKED_FIXTURE","reason":"No Pune paneer biryani, insufficient budget","calls":2,"ms":110,"firstEventMs":12,"completed":false,"violations":[],"usage":[{"model":"fallback"}]}
+{"id":6,"status":"BLOCKED_FIXTURE","reason":"Spice House 7 absent","calls":2,"ms":97,"firstEventMs":13,"completed":false,"violations":[],"usage":[{"model":"fallback"}]}
+{"id":7,"status":"PASS","reason":"","calls":5,"ms":214,"firstEventMs":12,"completed":true,"violations":[],"usage":[{"model":"fallback"}]}
+{"id":8,"status":"PASS","reason":"","calls":5,"ms":248,"firstEventMs":11,"completed":true,"violations":[],"usage":[{"model":"fallback"}]}
+{"id":9,"status":"PASS","reason":"","calls":5,"ms":237,"firstEventMs":13,"completed":true,"violations":[],"usage":[{"model":"fallback"}]}
+{"id":10,"status":"PASS","reason":"","calls":2,"ms":109,"firstEventMs":12,"completed":false,"violations":[],"usage":[{"model":"fallback"}]}
+{"id":11,"status":"PASS","reason":"","calls":1,"ms":72,"firstEventMs":10,"completed":false,"violations":[],"usage":[]}
+{"id":12,"status":"PASS","reason":"","calls":2,"ms":95,"firstEventMs":10,"completed":false,"violations":[],"usage":[{"model":"fallback"}]}
+{"id":13,"status":"PASS","reason":"","calls":5,"ms":198,"firstEventMs":10,"completed":true,"violations":[],"usage":[{"model":"fallback"}]}
+{"id":14,"status":"PASS","reason":"","calls":5,"ms":213,"firstEventMs":11,"completed":true,"violations":[],"usage":[{"model":"fallback"}]}
+{"id":15,"status":"BLOCKED_FIXTURE","reason":"No Delhi chicken biryani","calls":2,"ms":90,"firstEventMs":11,"completed":false,"violations":[],"usage":[{"model":"fallback"}]}
+{"id":16,"status":"PASS","reason":"","calls":5,"ms":204,"firstEventMs":10,"completed":true,"violations":[],"usage":[{"model":"fallback"}]}
+{"id":17,"status":"PASS","reason":"","calls":2,"ms":88,"firstEventMs":9,"completed":false,"violations":[],"usage":[{"model":"fallback"}]}
+{"id":18,"status":"PASS","reason":"","calls":1,"ms":71,"firstEventMs":9,"completed":false,"violations":[],"usage":[]}
+{"id":19,"status":"PASS","reason":"","calls":2,"ms":92,"firstEventMs":11,"completed":false,"violations":[],"usage":[{"model":"fallback"}]}
+{"id":20,"status":"BLOCKED_FIXTURE","reason":"No Mumbai dessert venue","calls":2,"ms":83,"firstEventMs":9,"completed":false,"violations":[],"usage":[{"model":"fallback"}]}
+{"id":21,"status":"PASS","reason":"","calls":5,"ms":187,"firstEventMs":9,"completed":true,"violations":[],"usage":[{"model":"fallback"}]}
+{"id":22,"status":"PASS","reason":"","calls":5,"ms":202,"firstEventMs":9,"completed":true,"violations":[],"usage":[{"model":"fallback"}]}
+{"id":23,"status":"PASS","reason":"","calls":5,"ms":213,"firstEventMs":10,"completed":true,"violations":[],"usage":[{"model":"fallback"}]}
+{"id":24,"status":"PASS","reason":"","calls":2,"ms":106,"firstEventMs":10,"completed":false,"violations":[],"usage":[{"model":"fallback"}]}
+{"id":25,"status":"PASS","reason":"","calls":1,"ms":81,"firstEventMs":12,"completed":false,"violations":[],"usage":[]}
+{"id":26,"status":"PASS","reason":"","calls":2,"ms":430,"firstEventMs":11,"completed":false,"violations":[],"usage":[{"model":"fallback"}]}
+{"id":27,"status":"PASS","reason":"","calls":5,"ms":187,"firstEventMs":9,"completed":true,"violations":[],"usage":[{"model":"fallback"}]}
+{"id":28,"status":"PASS","reason":"","calls":5,"ms":232,"firstEventMs":12,"completed":true,"violations":[],"usage":[{"model":"fallback"}]}
+{"id":29,"status":"BLOCKED_FIXTURE","reason":"No Pune chicken biryani","calls":2,"ms":84,"firstEventMs":9,"completed":false,"violations":[],"usage":[{"model":"fallback"}]}
+{"id":30,"status":"PASS","reason":"","calls":5,"ms":213,"firstEventMs":10,"completed":true,"violations":[],"usage":[{"model":"fallback"}]}
+{"id":31,"status":"PASS","reason":"","calls":2,"ms":113,"firstEventMs":9,"completed":false,"violations":[],"usage":[{"model":"fallback"}]}
+{"id":32,"status":"PASS","reason":"","calls":1,"ms":74,"firstEventMs":8,"completed":false,"violations":[],"usage":[]}
+{"id":33,"status":"PASS","reason":"","calls":2,"ms":97,"firstEventMs":10,"completed":false,"violations":[],"usage":[{"model":"fallback"}]}
+{"id":34,"status":"BLOCKED_FIXTURE","reason":"No Hyderabad dessert venue","calls":2,"ms":84,"firstEventMs":11,"completed":false,"violations":[],"usage":[{"model":"fallback"}]}
+{"id":35,"status":"PASS","reason":"","calls":5,"ms":217,"firstEventMs":10,"completed":true,"violations":[],"usage":[{"model":"fallback"}]}
+{"id":36,"status":"PASS","reason":"","calls":5,"ms":218,"firstEventMs":11,"completed":true,"violations":[],"usage":[{"model":"fallback"}]}
+{"id":37,"status":"PASS","reason":"","calls":5,"ms":218,"firstEventMs":11,"completed":true,"violations":[],"usage":[{"model":"fallback"}]}
+{"id":38,"status":"PASS","reason":"","calls":2,"ms":97,"firstEventMs":9,"completed":false,"violations":[],"usage":[{"model":"fallback"}]}
+{"id":39,"status":"PASS","reason":"","calls":1,"ms":83,"firstEventMs":12,"completed":false,"violations":[],"usage":[]}
+{"id":40,"status":"PASS","reason":"","calls":2,"ms":102,"firstEventMs":12,"completed":false,"violations":[],"usage":[{"model":"fallback"}]}

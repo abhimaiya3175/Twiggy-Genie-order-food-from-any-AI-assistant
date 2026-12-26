@@ -30,16 +30,23 @@ type Input = {
   ref?: string;
   intent: string;
 };
+// Only the current turn owns the validated write and its idempotency key.
+export type TurnResult = string | { edit: () => Promise<number | null> };
 export async function orchestrate(
   x: Input,
-  run: () => Promise<string>,
+  run: () => Promise<TurnResult>,
+  preview: (version: number) => Promise<string>,
   snapshot: () => Partial<Snapshot>,
 ) {
   const config = { configurable: { thread_id: x.uid + "/" + x.conversation } };
   let reply = "";
+  let edit: (() => Promise<number | null>) | undefined;
+  let editedVersion: number | null = null;
   const act = async () => {
     try {
-      reply = await run();
+      const result = await run();
+      if (typeof result === "string") reply = result;
+      else edit = result.edit;
     } catch (e) {
       if (!(e instanceof Failure && e.code === "SECOND_CONFIRMATION_REQUIRED"))
         throw e;
@@ -66,6 +73,17 @@ export async function orchestrate(
   const graph = new StateGraph(graphState)
     .addNode("parse", () => ({ intent: x.intent }))
     .addNode("tools", act)
+    .addNode("editCart", async () => {
+      check(edit, "INCOMPLETE_TURN");
+      editedVersion = await edit();
+      if (editedVersion === null) reply = "Cart is empty.";
+      return snapshot();
+    })
+    .addNode("preview", async () => {
+      check(editedVersion !== null, "INCOMPLETE_TURN");
+      reply = await preview(editedVersion);
+      return snapshot();
+    })
     .addNode("track", act)
     .addNode("approval", gate)
     .addNode("secondApproval", gate)
@@ -74,7 +92,11 @@ export async function orchestrate(
     .addConditionalEdges("parse", (s) =>
       s.intent === "track" ? "track" : "tools",
     )
-    .addConditionalEdges("tools", after)
+    .addConditionalEdges("tools", (s) => (edit ? "editCart" : after(s)))
+    .addConditionalEdges("editCart", () =>
+      editedVersion === null ? END : "preview",
+    )
+    .addConditionalEdges("preview", after)
     .addConditionalEdges("place", after)
     .addEdge("track", END)
     .addEdge("approval", "place")

@@ -2,29 +2,30 @@
 
 ```json
 {
-  "date": "2026-12-25T11:48:51.315Z",
-  "host": "127.0.0.1:3000",
-  "commit": "457791b9c3aeeaa7648dc47e084bc55842cae4c4",
+  "date": "2026-12-25T20:33:13.955Z",
+  "host": "twiggy-genie-order-food-from-any-ai-gold.vercel.app",
+  "commit": "74776d9044a75fb8e277ce7a40080b3768a821f2",
   "dirty": false,
   "dataset": "c989c3a261e03167da4b366a048419e38974d854996bcc90856a5efebc274d4f",
   "models": [
+    "gemini-3.5-flash-lite",
     "fallback"
   ],
   "n": 40,
-  "pass": 34,
+  "pass": 19,
   "blocked": 6,
-  "failed": 0,
+  "failed": 15,
   "errors": 0,
-  "completed": 17,
+  "completed": 2,
   "violations": 0,
-  "avgCalls": 3.125,
-  "meanMs": 153.3,
-  "p50": 107,
-  "p95": 268,
-  "meanFirstEventMs": 12.8,
-  "missing": 0,
-  "priceDate": null,
-  "providerRequests": 0,
+  "avgCalls": 1.925,
+  "meanMs": 15318.45,
+  "p50": 14422,
+  "p95": 19479,
+  "meanFirstEventMs": 2767.325,
+  "missing": 2,
+  "priceDate": "2026-12-25",
+  "providerRequests": 35,
   "costUSD": null
 }
 ```

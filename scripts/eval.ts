@@ -1,4 +1,5 @@
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { setTimeout as pause } from "node:timers/promises";
 import { execSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { z } from "zod";
@@ -61,7 +62,13 @@ const results: {
   violations: string[];
   usage: Record<string, any>[];
 }[] = [];
+let previousStart = 0;
 for (const { id, text, profile: p, expect: e } of cases) {
+  // Space local provider benchmarks without changing measured request latency.
+  if (process.env.TWIGGY_EVAL_RUN && process.argv.includes("--require-model")) {
+    await pause(Math.max(0, previousStart + 4500 - Date.now()));
+    previousStart = Date.now();
+  }
   let calls = 0,
     ms = 0,
     first = 0,
@@ -343,13 +350,17 @@ const report = {
   costUSD: cost,
 };
 console.log(report);
-mkdirSync("reports", { recursive: true });
+const runName = process.env.TWIGGY_EVAL_RUN;
+if (runName && !/^[a-z0-9_-]+$/i.test(runName))
+  throw Error("Invalid evaluation run name");
+const reportDir = runName ? "reports/" + runName : "reports";
+mkdirSync(reportDir, { recursive: true });
 writeFileSync(
-  "reports/cases.jsonl",
+  reportDir + "/cases.jsonl",
   results.map((r) => JSON.stringify(r)).join("\n") + "\n",
 );
 writeFileSync(
-  "reports/summary.md",
+  reportDir + "/summary.md",
   "# Genie evaluation\n\n```json\n" +
     JSON.stringify(report, null, 2) +
     "\n```\n",

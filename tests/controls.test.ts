@@ -155,6 +155,16 @@ it("binds chat challenges to distinct turns and refs, supports memory and milder
   expect(swap.preview.cart.items[0].dish.spice_level).toBeLessThan(4);
   expect((await turn("yes", first.preview.preview_ref)).order).toBeUndefined();
   await turn("clear cart");
+  await turn("order D2114");
+  const twoLines = await turn("add D2102");
+  expect(twoLines.preview.cart.items).toHaveLength(2);
+  const ambiguous = await turn("make it two", twoLines.preview.preview_ref);
+  expect(ambiguous.reply.message).toMatch(/which dish/i);
+  expect(ambiguous.preview).toBeUndefined();
+  expect((await request("cart", token)).data.version).toBe(
+    twoLines.preview.cart.version,
+  );
+  await turn("clear cart");
   const big = await turn("order 8 D2114");
   const key = crypto.randomUUID();
   const second = await turn("yes", big.preview.preview_ref, key);

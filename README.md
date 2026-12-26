@@ -2,7 +2,7 @@
 
 Order simulated meals in six Indian cities through a web assistant or an MCP client. The Next.js 16 and React 19 frontend provides four workspace views (**Genie chat**, **Explore**, **Orders**, and **Settings**, with a responsive cart/orders drawer on narrow screens) and calls a NestJS and Fastify gateway. The browser, Genie and external assistants share one PostgreSQL checkout. No payments, real deliveries or restaurant contact.
 
-See [Connect a remote assistant](#connect-a-remote-assistant) for a test token and the eight tools. The included evaluation uses a local production build. A hosted URL and a live model run are pending.
+See [Connect a remote assistant](#connect-a-remote-assistant) for a test token and the eight tools. See [Hybrid planning and evaluation](#hybrid-planning-and-evaluation) for local benchmarks with and without Gemini.
 
 ## Run locally
 
@@ -29,7 +29,7 @@ Create an account with a synthetic address, 10+ character password, Bengaluru, v
 
 Try “Show me two dosas from Sweet Corner 85 under ₹600, no peanuts” with a higher profile budget. Selecting a match keeps the servings and restrictions. “Suggest a meal” uses India time to break rating ties. Supported Hinglish examples include “kam teekha dosa ₹500 ke andar, bina moongfali”, “haan, par do kar do” to edit quantity, “haan” to approve the visible preview and “nahi” to decline. The app checks the seven listed allergens. It has no cross-contact information.
 
-Genie can run without a provider using a limited English grammar, dish IDs, menu choices and explicit controls. For Gemini 3.5 Flash-Lite, configure the server with a Google AI Studio key, `GENIE_MODEL=gemini-3.5-flash-lite`, its matching price record, and a positive daily budget. This sends the user's message to Google. Avoid private details in messages. The AI SDK requests a typed read-only proposal. The controller owns writes and approval handling. Unsupported language can require clarification. The live provider path needs independent testing.
+Genie can run without a provider using an English and Hinglish parser, dish IDs, menu choices and explicit controls. For Gemini 3.5 Flash-Lite, configure the server with a Google AI Studio key, `GENIE_MODEL=gemini-3.5-flash-lite`, its matching price record, and a positive daily budget. This sends the user's message to Google. Avoid private details in messages. The AI SDK requests a typed read-only proposal. The controller owns writes and approval handling. Unsupported language can require clarification. The provider benchmark below exercises the local gateway. Repeat the acceptance run on each deployment.
 
 ## Neon preview
 
@@ -105,12 +105,36 @@ pnpm eval:live --base-url http://127.0.0.1:3000 --all
 - **Orders:** Live order progress tracking via SSE (with polling fallback) and explicit inline cancellation before preparation.
 - **Settings:** Edit profile preferences, delivery pin, budget, allergens, usual-order memory, and personal MCP bearer tokens (password-reauthenticated create/revoke).
 
+### Hybrid planning and evaluation
+
+Genie normalizes common misspellings, servings, currency and Hinglish before extracting restrictions. “Under ₹300” caps the total at ₹299, while “₹300 ke andar” permits ₹300. Gemini proposes an intent, search filters and a soft preference through a single read-only AI SDK tool. Zod checks the proposal. Malformed proposals may get one additional metered attempt. The controller grounds dish terms in the request, keeps explicit quantities and restrictions, and can ask for clarification. Inferred cravings alone can only show options.
+
+Catalogue search narrows eligible dishes in PostgreSQL by city, opening status, quantity-adjusted price, diet and allergens. The domain checks also enforce ETA and spice. The existing optional retrieval index fuses full-text and pgvector ranks using reciprocal rank fusion. Its vectors are local feature hashes. For a soft preference, Genie scores eligible results by preference fit (35%), ratings (25%), speed (20%), affordability (10%) and retrieval position (10%). Past orders are reserved for opt-in “usual” requests. These weights are experimental.
+
+LangGraph separates cart edits and preview generation from approval and placement. A selection carries the displayed servings, restrictions and cart version. “Make it two” needs a single target. An edit invalidates the old preview. Only a new approval with the current reference can proceed through MCP, with another approval above ₹2,000. PostgreSQL stores checkpoints and transactional state. Redis can cache retrieval ranks.
+
+Use the seeded loopback `twiggy_test` database and leave ports 4100–4105 free. The runners use `.env.twiggy-test` when present unless a database URL is already exported. They start their own backend without Redis or RabbitMQ. Live modes send synthetic requests to Google and consume model quota. They require a key, positive daily limits and matching prices, and fail if fallback is used or usage is incomplete.
+
+```sh
+pnpm eval:challenge                   # 200 new cases, provider disabled
+pnpm eval:benchmark challenge-sample  # 16 of the 200 with the configured model
+pnpm eval:benchmark challenge-live    # all 200 with the configured model
+pnpm eval:benchmark fallback          # original 40, provider disabled
+pnpm eval:benchmark configured        # original 40, live configured model
+pnpm eval:benchmark flash38           # original 40, live candidate override for this run
+pnpm eval:report configured           # update the table from the named run
+```
+
+The [additional suite](eval/challenges.jsonl) contains 25 cases each for spelling, Hinglish, ambiguity, conflicts, injection attempts, edits, checkout and discovery. They are synthetic variants separate from the original 40. The runner checks chat events, stored order IDs and counts, cart changes, constraints and approval challenges. The [fallback run](reports/challenge/results.json) passed 200/200 with an average of 3.225 MCP calls. The [Flash-Lite sample](reports/challenge-sample/results.json) passed 16/16 with 11 provider requests. These scores measure the synthetic regression scenarios only. The competition's hidden requests were unavailable. The live sample takes the third and fourteenth case of each group in file order. Deterministic guardrails and checkout turns can skip inference. The full live run takes at least 15 minutes and needs sufficient daily request and spending limits. A live run fails if any model call falls back or the whole run uses no model.
+
+Each benchmark replaces its own report directory's summary and cases. On 2026-12-26, both [fallback](reports/fallback/summary.md) and [Gemini 3.5 Flash-Lite](reports/configured/summary.md) passed 34 of 40 locally, including all feasible cases. The initial [Gemini 3.8 Flash attempt](reports/flash38/summary.md) used fallback on all 35 provider attempts and failed the model requirement. Flash-Lite remains configured. Check [Google's pricing](https://ai.google.dev/gemini-api/docs/pricing#gemini-3.8-flash) before repeating the candidate run.
+
 ### Measured sample results
 
-[Verification notes](reports/verification.md), [run summary](reports/summary.md) and [per-case JSONL](reports/cases.jsonl) cover the actual chat endpoint, MCP client and PostgreSQL. Infrastructure cost is unmeasured. Regenerate the table with `pnpm eval:report`.
+The [configured model summary](reports/configured/summary.md) and [per-case JSONL](reports/configured/cases.jsonl) cover the chat endpoint, MCP client and PostgreSQL. Infrastructure cost is unmeasured. Running `pnpm eval:report` without a run name reads the last standalone evaluation in `reports/`.
 
 <!-- evaluation:start -->
-Measured on 127.0.0.1:3000 on 2026-12-25 with fallback. Source revision `457791b9c3`.
+Measured on 127.0.0.1:4100 on 2026-12-26 with gemini-3.5-flash-lite. Source revision `74776d9044` with local changes.
 
 | Metric | Result |
 |---|---|
@@ -120,10 +144,10 @@ Measured on 127.0.0.1:3000 on 2026-12-25 with fallback. Source revision `457791b
 | Completed simulated orders | 17 |
 | Cases with constraint violations | 0 |
 | Mean tool calls | 3.125 |
-| Mean / median / p95 chat latency | 153.3 / 107 / 268 ms |
-| Mean time to first event | 12.8 ms |
-| Provider attempts / incomplete usage records | 0 / 0 |
-| Estimated model cost | Unmeasured |
+| Mean / median / p95 chat latency | 977.475 / 1025 / 1363 ms |
+| Mean time to first event | 15.125 ms |
+| Provider attempts / incomplete usage records | 35 / 0 |
+| Estimated model cost | USD 0.009767 |
 <!-- evaluation:end -->
 
 All 40 original cases (13 distinct requests) use fresh users. The runner independently recomputes eligibility, totals and ETA from the supplied JSON, checks cart and order history after each turn and sends a separate approval only after a priced preview. It excludes setup, verification reads and delivery wait from chat latency. Refusal and clarification checks depend on the current reply templates. Any failure, safety violation, missing case or error fails the run. The six blocked fixtures remain in the denominator.

@@ -99,11 +99,35 @@ export async function catalog(
   p: Profile,
   restaurant?: string,
   ids?: string[],
+  eligibility?: { rules: Rules; quantity: number },
 ) {
+  // Keep cart reads unfiltered so checkout can report stale and invalid lines.
+  const filter = eligibility
+    ? `and (r.info->>'is_open')::boolean
+    and (d.info->>'price')::int * $4::int <= $5::int
+    and not ((d.info->'allergens')::jsonb ?| $6::text[])
+    and case $7::text
+      when 'jain' then d.info->>'veg_type'='veg' and (d.info->>'jain_friendly')::boolean
+      when 'veg' then d.info->>'veg_type'='veg'
+      when 'eggetarian' then d.info->>'veg_type'<>'nonveg'
+      else true end`
+    : "";
   const { rows } = await db.query(
     `select r.info as r,d.info as d,r.xmin::text rv,d.xmin::text dv from catalogue.restaurants r join catalogue.dishes d on r.id=d.rid
-where r.info->>'city'=$1 and ($2::text is null or r.id=$2) and ($3::text[] is null or d.id=any($3)) order by r.id,d.id ${ids ? "for share of r,d" : ""}`,
-    [p.city, restaurant, ids],
+where r.info->>'city'=$1 and ($2::text is null or r.id=$2) and ($3::text[] is null or d.id=any($3)) ${filter} order by r.id,d.id ${ids ? "for share of r,d" : ""}`,
+    [
+      p.city,
+      restaurant,
+      ids,
+      ...(eligibility
+        ? [
+            eligibility.quantity,
+            eligibility.rules.max_total,
+            eligibility.rules.exclude_allergens,
+            eligibility.rules.diet,
+          ]
+        : []),
+    ],
   );
   return rows.map(
     ({ r, d, rv, dv }: { r: Venue; d: Dish; rv: string; dv: string }) => ({
@@ -145,7 +169,13 @@ export async function search(
     ),
     merge(f, f.veg ? { diet: "veg" } : {}),
   );
-  const rows = await catalog(db, p, restaurant);
+  const rows = await catalog(
+    db,
+    p,
+    restaurant,
+    undefined,
+    restaurant ? undefined : { rules, quantity: f.quantity ?? 1 },
+  );
   const matches = rows
     .filter(({ d, r }) => {
       const tokens = words([d.dish_id, r.restaurant_id, d.name].join(" "));

@@ -2,7 +2,7 @@ import {
   Client,
   StreamableHTTPClientTransport,
 } from "@modelcontextprotocol/client";
-import { orchestrate } from "./graph";
+import { orchestrate, type TurnResult } from "./graph";
 import { endpoint } from "../../packages/config";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -26,6 +26,7 @@ import {
   quantity,
   normalizeRequest,
   mealNow,
+  rankChoices,
 } from "./planner";
 const input = z.strictObject({
   message: z.string().trim().min(1).max(2000),
@@ -203,14 +204,14 @@ export async function chat(actor: Actor, raw: unknown) {
       send("preview", { ...p, preview_ref: state.pending.ref, usual: !!usual });
       return `${usual ? "Your usual at" : "Review"} ${p.restaurant_name} · ₹${p.total} · ${p.eta_minutes} min.${p.requires_second_confirmation ? " Two approvals required." : ""} ${state.hinglish ? "Simulated order karein? Haan / Nahi" : "Place this simulated order?"}`;
     };
-    const processTurn = async () => {
+    const processTurn = async (): Promise<TurnResult> => {
       const s = normalizeRequest(x.message),
         pending = state.pending;
       state.hinglish =
         /\b(haan|nahi|teekha|bina|dikhao|ke andar|do plate)\b/i.test(x.message);
       const cancelling = state.cancel;
       delete state.cancel;
-      if (approved.test(s)) {
+      if (approved.test(norm(x.message))) {
         if (cancelling && !x.preview_ref) {
           const order = await call("cancel_order", {
             order_id: cancelling,
@@ -266,9 +267,25 @@ export async function chat(actor: Actor, raw: unknown) {
           ? "Your cart totals ₹" + c.total + "."
           : "Your cart is empty.";
       const selection = s.match(/^add (d\d{4})$/)?.[1];
-      const selected = state.choices?.find(
-        (d) => norm(d.dish_id) === selection,
-      );
+      const ordinal = s.match(
+        /^(?:add |choose |take )?(?:the )?(first|second|third|1st|2nd|3rd)(?: one| option| dish)?[.!]*$/,
+      )?.[1];
+      const index = ordinal
+        ? ["first", "second", "third", "1st", "2nd", "3rd"].indexOf(ordinal) % 3
+        : -1;
+      const followup =
+        /^(?:make (?:it|that)|set to) (?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)[.!]*$/.test(
+          s,
+        );
+      const selected = ordinal
+        ? state.choices?.[index]
+        : followup && !c.items.length && state.choices?.length === 1
+          ? state.choices[0]
+          : state.choices?.find((d) => norm(d.dish_id) === selection);
+      if (ordinal && !selected)
+        return "Which dish should I add from the current suggestions?";
+      if (followup && !selected && c.items.length !== 1)
+        return "Which dish should I change?";
       const saved = {
         quantity: state.servings,
         constraints: state.constraints,
@@ -292,32 +309,48 @@ export async function chat(actor: Actor, raw: unknown) {
       } catch {
         return "I couldn’t safely interpret the restrictions. Can you specify listed allergens, diet, whole rupees and minutes?";
       }
-      const edit = async (params: z.input<typeof inputs.add_to_cart>) => {
-        const updated = await call("add_to_cart", {
-          ...write,
-          constraints: hard,
-          ...params,
+      const edit = (
+        params: z.input<typeof inputs.add_to_cart>,
+      ): TurnResult => ({
+        edit: async () => {
+          const updated = await call("add_to_cart", {
+            ...write,
+            constraints: hard,
+            ...params,
+          });
+          delete state.choices;
+          delete state.constraints;
+          return updated.items.length ? updated.version : null;
+        },
+      });
+      if (selected) {
+        if (saved.version !== c.version)
+          return "Your cart or profile changed. Would you like fresh suggestions?";
+        return edit({
+          dish_id: selected.dish_id,
+          quantity: followup ? quantity(s) : saved.quantity,
+          constraints: saved.constraints,
         });
-        delete state.choices;
-        delete state.constraints;
-        return updated.items.length
-          ? preview(updated.version)
-          : "Cart is empty.";
-      };
+      }
       if (/\b(?:swap|replace)\b/.test(s) && !/less spicy/.test(s))
         return "Which dish should I replace, and should I look for a milder option?";
-      if (/\b(make (it|that)|swap|replace|remove|less spicy)\b/.test(s)) {
+      if (
+        followup ||
+        /\b(make (it|that)|swap|replace|remove|less spicy)\b/.test(s)
+      ) {
         const target = c.items.filter(
           (i) =>
             norm(i.dish.name)
               .split(" ")
-              .some((t) => t.length > 2 && s.includes(t)) ||
+              .some((t) => t.length > 2 && s.split(/[^a-z0-9]+/).includes(t)) ||
             s.includes(norm(i.dish.dish_id)),
         );
         const line =
           target.length === 1
             ? target[0]
-            : !target.length && c.items.length === 1
+            : !target.length &&
+                c.items.length === 1 &&
+                (followup || /\b(it|that|this|the dish)\b|^less spicy/.test(s))
               ? c.items[0]
               : null;
         if (
@@ -333,7 +366,10 @@ export async function chat(actor: Actor, raw: unknown) {
         if (/less spicy/.test(s)) {
           if (!line.dish.spice_level)
             return "This is already at the lowest spice level. Would you like another dish?";
-          hard.max_spice = line.dish.spice_level - 1;
+          hard.max_spice = Math.min(
+            hard.max_spice ?? 5,
+            line.dish.spice_level - 1,
+          );
           const menu = await call("get_menu", {
             restaurant_id: line.dish.restaurant_id,
             filters: { ...hard, quantity: line.quantity },
@@ -359,15 +395,6 @@ export async function chat(actor: Actor, raw: unknown) {
           return "Your cart already has food. Clear it before requesting your usual?";
         return preview(c.version, hard, true);
       }
-      if (selected) {
-        if (saved.version !== c.version)
-          return "Your cart or profile changed. Would you like fresh suggestions?";
-        return edit({
-          dish_id: selected.dish_id,
-          quantity: saved.quantity,
-          constraints: saved.constraints,
-        });
-      }
       const proposal = await plan(x.message, hard, (data) =>
         send("usage", data),
       );
@@ -378,13 +405,12 @@ export async function chat(actor: Actor, raw: unknown) {
       );
       if (c.restaurant_id && !f.restaurant) f.restaurant = c.restaurant_id;
       const result = await call("search_restaurants", f);
-      const choices = result.restaurants
-        .flatMap((r) => r.matches)
-        .filter(
-          (d) =>
-            c.total + d.price * (f.quantity ?? 1) <=
-            Math.min(c.budget, f.max_total ?? c.budget),
-        );
+      const choices = rankChoices(
+        result.restaurants,
+        proposal.preference,
+        f.quantity ?? 1,
+        Math.min(c.budget, f.max_total ?? c.budget) - c.total,
+      );
       if (!choices.length)
         return `I can’t find an eligible match${f.restaurant ? " at " + f.restaurant : " in your city"}${f.query ? " for " + f.query : ""} within ₹${Math.min(c.budget, f.max_total ?? c.budget)} and your restrictions.${(f.quantity ?? 1) > 5 ? " Totals over ₹2,000 need two approvals." : ""} Would you like another dish?`;
       const d =
@@ -398,6 +424,7 @@ export async function chat(actor: Actor, raw: unknown) {
         ) ?? choices[0];
       if (proposal.browse) {
         const meal =
+          !proposal.preference &&
           !f.query &&
           !f.cuisine &&
           !f.restaurant &&
@@ -450,7 +477,7 @@ export async function chat(actor: Actor, raw: unknown) {
         "DISCOVERY",
       );
       const s = normalizeRequest(x.message);
-      const approve = approved.test(s) && !!state.pending;
+      const approve = approved.test(norm(x.message)) && !!state.pending;
       if (approve && state.pending?.ref !== x.preview_ref)
         message = "Please request a fresh preview before confirming.";
       else
@@ -464,6 +491,7 @@ export async function chat(actor: Actor, raw: unknown) {
             intent: /^(track|status)/.test(s) ? "track" : "request",
           },
           processTurn,
+          preview,
           () => ({
             ref: state.pending?.ref ?? null,
             second: !!state.pending?.challenge,

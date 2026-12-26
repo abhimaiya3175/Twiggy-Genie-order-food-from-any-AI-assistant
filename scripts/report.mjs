@@ -1,10 +1,15 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
 const read = (path) => readFileSync(path, "utf8").replaceAll("\r", "");
+const run = process.argv[2];
+if (run) assert(/^[a-z0-9_-]+$/i.test(run), "Invalid evaluation run name");
+const dir = run ? "reports/" + run : "reports";
 const summary = JSON.parse(
-  read("reports/summary.md").split("\x60\x60\x60")[1].slice(4),
+  read(dir + "/summary.md")
+    .split("\x60\x60\x60")[1]
+    .slice(4),
 );
-const rows = read("reports/cases.jsonl")
+const rows = read(dir + "/cases.jsonl")
   .trim()
   .split("\n")
   .map((line) => JSON.parse(line));

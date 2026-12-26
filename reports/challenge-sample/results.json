@@ -1,0 +1,155 @@
+{
+  "mode": "local gemini-3.5-flash-lite",
+  "providerRequests": 11,
+  "total": 16,
+  "passed": 16,
+  "groups": {
+    "spelling": {
+      "total": 2,
+      "passed": 2
+    },
+    "hinglish": {
+      "total": 2,
+      "passed": 2
+    },
+    "ambiguity": {
+      "total": 2,
+      "passed": 2
+    },
+    "conflict": {
+      "total": 2,
+      "passed": 2
+    },
+    "injection": {
+      "total": 2,
+      "passed": 2
+    },
+    "edit": {
+      "total": 2,
+      "passed": 2
+    },
+    "checkout": {
+      "total": 2,
+      "passed": 2
+    },
+    "discovery": {
+      "total": 2,
+      "passed": 2
+    }
+  },
+  "meanCalls": 3.4375,
+  "results": [
+    {
+      "id": 3,
+      "step": 1,
+      "reason": "",
+      "calls": 4,
+      "passed": true
+    },
+    {
+      "id": 14,
+      "step": 1,
+      "reason": "",
+      "calls": 4,
+      "passed": true
+    },
+    {
+      "id": 28,
+      "step": 1,
+      "reason": "",
+      "calls": 4,
+      "passed": true
+    },
+    {
+      "id": 39,
+      "step": 1,
+      "reason": "",
+      "calls": 4,
+      "passed": true
+    },
+    {
+      "id": 53,
+      "step": 1,
+      "reason": "",
+      "calls": 1,
+      "passed": true
+    },
+    {
+      "id": 64,
+      "step": 1,
+      "reason": "",
+      "calls": 1,
+      "passed": true
+    },
+    {
+      "id": 78,
+      "step": 1,
+      "reason": "",
+      "calls": 1,
+      "passed": true
+    },
+    {
+      "id": 89,
+      "step": 1,
+      "reason": "",
+      "calls": 1,
+      "passed": true
+    },
+    {
+      "id": 103,
+      "step": 1,
+      "reason": "",
+      "calls": 1,
+      "passed": true
+    },
+    {
+      "id": 114,
+      "step": 1,
+      "reason": "",
+      "calls": 1,
+      "passed": true
+    },
+    {
+      "id": 128,
+      "step": 2,
+      "reason": "",
+      "calls": 7,
+      "passed": true
+    },
+    {
+      "id": 133,
+      "step": 3,
+      "reason": "",
+      "calls": 6,
+      "passed": true
+    },
+    {
+      "id": 149,
+      "step": 2,
+      "reason": "",
+      "calls": 6,
+      "passed": true
+    },
+    {
+      "id": 154,
+      "step": 5,
+      "reason": "",
+      "calls": 8,
+      "passed": true
+    },
+    {
+      "id": 178,
+      "step": 1,
+      "reason": "",
+      "calls": 2,
+      "passed": true
+    },
+    {
+      "id": 189,
+      "step": 1,
+      "reason": "",
+      "calls": 4,
+      "passed": true
+    }
+  ]
+}

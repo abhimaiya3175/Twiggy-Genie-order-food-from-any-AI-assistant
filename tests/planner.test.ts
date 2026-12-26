@@ -1,5 +1,10 @@
 import { it, expect, vi, afterEach } from "vitest";
-import { plan } from "../lib/planner";
+import {
+  constraints,
+  normalizeRequest,
+  plan,
+  rankChoices,
+} from "../lib/planner";
 import { generateText } from "ai";
 import { rate } from "../lib/db";
 
@@ -71,5 +76,134 @@ it("limits a simulated tool proposal to the explicit dish, quantity, venue and h
   expect(log).toHaveBeenLastCalledWith({
     model: "fallback",
     providerFailed: true,
+  });
+});
+
+function response(input: unknown) {
+  return {
+    toolCalls: [{ toolName: "search_restaurants", input }],
+    usage: {
+      inputTokens: 12,
+      outputTokens: 10,
+      inputTokenDetails: { cacheReadTokens: 0 },
+    },
+  } as unknown as Awaited<ReturnType<typeof generateText>>;
+}
+function mockProvider() {
+  vi.stubEnv("GOOGLE_GENERATIVE_AI_API_KEY", "mock");
+  vi.stubEnv("GENIE_MODEL", "test");
+  vi.stubEnv("DAILY_MODEL_BUDGET_USD", "");
+  vi.stubEnv("VERCEL", "");
+  return vi.mocked(generateText);
+}
+it("does not treat descriptions as required menu words or enter browse on a direct meal request", async () => {
+  const generate = mockProvider();
+  generate.mockResolvedValueOnce(
+    response({
+      action: "browse",
+      filters: {
+        quantity: 12,
+        query: "hot dinner",
+        city: "Chennai",
+        restaurant: "Fake",
+        max_total: 2000,
+      },
+    }),
+  );
+  const s = "A light vegetarian lunch within ₹450, no milk";
+  const p = await plan(s, constraints(normalizeRequest(s)), vi.fn());
+  expect(p?.browse).toBe(false);
+  expect(p?.filters).toMatchObject({
+    max_total: 450,
+    quantity: 1,
+    diet: "veg",
+    max_spice: 2,
+    exclude_allergens: ["dairy"],
+  });
+  expect(p?.filters.query).toBeUndefined();
+  expect(p?.filters.city).toBeUndefined();
+  expect(p?.filters.restaurant).toBeUndefined();
+});
+it("limits malformed output to a single additional metered read-only proposal", async () => {
+  const generate = mockProvider();
+  generate
+    .mockResolvedValueOnce(response({ action: "place_order", filters: {} }))
+    .mockResolvedValueOnce(
+      response({ action: "order", filters: { quantity: 11 } }),
+    );
+  const log = vi.fn();
+  const p = await plan("show masla dosaa in Pune", {}, log);
+  expect(rate).toHaveBeenCalledTimes(2);
+  expect(log).toHaveBeenCalledTimes(2);
+  expect(p).toMatchObject({
+    browse: true,
+    filters: { query: "masala dosa", city: "Pune", quantity: 1 },
+  });
+});
+it("keeps a vague request ambiguous despite a made-up proposal", async () => {
+  mockProvider().mockResolvedValueOnce(
+    response({
+      action: "order",
+      filters: { query: "paneer", restaurant: "Sweet Corner 85" },
+    }),
+  );
+  expect(await plan("something nice", {}, vi.fn())).toBeUndefined();
+});
+it("can interpret an unfamiliar craving as a soft preference without adding items", async () => {
+  mockProvider().mockResolvedValueOnce(
+    response({ action: "browse", filters: {}, preference: "comfort" }),
+  );
+  expect(await plan("a treat to warm my soul", {}, vi.fn())).toMatchObject({
+    browse: true,
+    preference: "comfort",
+  });
+});
+it("applies quantity and remaining total before scoring suggestions", () => {
+  const eligible = {
+    dish_id: "D0001",
+    price: 90,
+    name: "Millet Khichdi",
+    rating: 3.8,
+    eta_minutes: 22,
+  };
+  const options = [
+    {
+      is_open: true,
+      rating: 5,
+      matches: [{ ...eligible, price: 110, rating: 5 }, eligible],
+    },
+    { is_open: false, rating: 5, matches: [{ ...eligible, price: 1 }] },
+  ];
+  expect(
+    rankChoices(
+      options as unknown as Parameters<typeof rankChoices>[0],
+      "comfort",
+      2,
+      200,
+    ),
+  ).toEqual([eligible]);
+});
+it("distinguishes strict rupees from inclusive Hinglish and handles a timed order", () => {
+  expect(
+    constraints(
+      normalizeRequest(
+        "Order something spicy under ₹300 that arrives in 30 minutes, no peanuts, I'm vegetarian.",
+      ),
+    ),
+  ).toEqual({
+    diet: "veg",
+    max_total: 299,
+    max_eta_minutes: 30,
+    min_spice: 4,
+    exclude_allergens: ["peanut"],
+  });
+  expect(
+    constraints(
+      normalizeRequest("Mujhe kam tikha chawal ₹300 ke andar, bina moongfali"),
+    ),
+  ).toMatchObject({
+    max_total: 300,
+    exclude_allergens: ["peanut"],
+    max_spice: 2,
   });
 });

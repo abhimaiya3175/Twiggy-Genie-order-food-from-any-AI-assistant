@@ -113,7 +113,7 @@ it("understands supported Hinglish without treating a qualified yes as approval"
   expect(quantity(prompt)).toBe(2);
   expect(constraints(prompt)).toMatchObject({
     max_spice: 2,
-    max_total: 699,
+    max_total: 700,
     exclude_allergens: ["peanut"],
   });
   expect(normalizeRequest("Haan, par do kar do")).toBe("make it two");

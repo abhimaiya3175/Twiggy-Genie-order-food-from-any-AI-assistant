@@ -20,6 +20,8 @@
     "test:contract": "vitest run tests/contract.test.ts",
     "test:e2e": "playwright test",
     "eval:live": "tsx scripts/eval.ts",
+    "eval:benchmark": "node scripts/benchmark.mjs",
+    "eval:challenge": "node scripts/benchmark.mjs challenge",
     "eval:controls": "vitest run tests/controls.test.ts",
     "test": "vitest run --exclude '**/*.spec.ts'",
     "check:roles": "node scripts/check-roles.mjs",
