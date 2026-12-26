@@ -54,21 +54,15 @@ export function StartGroup({
     }
   }
   return (
-    <section className="box stack group">
-      <h2>
-        <Users /> Order with friends
-      </h2>
-      <p>
-        Start a separate shared cart
-        {cart.restaurant_name ? " at " + cart.restaurant_name : ""}. Your
-        personal items stay here. You’ll review the full order and your saved
-        budget applies to the total.
-      </p>
+    <>
       <button
+        className="group-action"
+        title="Start a separate shared cart. Your personal items stay here."
         disabled={busy || loading}
+        aria-busy={loading}
         onClick={() => void start(cart.restaurant_id)}
       >
-        Start group order
+        <Users /> Start group order
       </button>
       {!venues && error && <p role="alert">{error}</p>}
       {venues && (
@@ -77,6 +71,10 @@ export function StartGroup({
           close={() => setVenues(undefined)}
         >
           <h2>Choose a group restaurant</h2>
+          <p>
+            Your personal cart stays separate. Your saved budget applies to the
+            full group order.
+          </p>
           <button disabled={loading} onClick={() => setVenues(undefined)}>
             Cancel
           </button>
@@ -97,7 +95,7 @@ export function StartGroup({
           </div>
         </Dialog>
       )}
-    </section>
+    </>
   );
 }
 
@@ -317,6 +315,8 @@ export function GroupPanel({
                   })}
                   . Anyone signed in with this link can see the dishes and add
                   their own. Delivery goes to the host.
+                  {host &&
+                    " Your personal cart stays separate. Your saved budget applies to the group total."}
                 </small>
               </>
             )}
@@ -339,7 +339,6 @@ export function GroupPanel({
                       cart={{
                         items: p.items,
                         total: p.subtotal,
-                        eta_minutes: null,
                       }}
                       edit={own && !group.placed ? edit : undefined}
                     />

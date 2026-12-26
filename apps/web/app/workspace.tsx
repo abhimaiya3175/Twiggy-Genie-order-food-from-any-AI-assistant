@@ -8,6 +8,7 @@ import {
   ReceiptText,
   Settings2,
   ShoppingBag,
+  Users,
   ChevronRight,
   Clock3,
   X,
@@ -534,6 +535,23 @@ export default function Workspace({ hasSession }: { hasSession: boolean }) {
     <>
       <CartPanel
         cart={cart}
+        groupAction={
+          invite ? (
+            <button className="group-action" onClick={() => open("Cart")}>
+              <Users />
+              View group order
+            </button>
+          ) : (
+            <StartGroup
+              cart={cart}
+              busy={busy}
+              share={(token) => {
+                share(token);
+                open("Cart");
+              }}
+            />
+          )
+        }
         edit={edit}
         busy={busy}
         send={view === "Cart" ? demoSend : send}
@@ -664,7 +682,12 @@ export default function Workspace({ hasSession }: { hasSession: boolean }) {
                   city={account.city}
                 />
               ) : view === "Cart" ? (
-                <div className="stack cart-page">
+                <div
+                  className={
+                    "stack cart-page" +
+                    (!invite && count ? " with-summary" : "")
+                  }
+                >
                   {invite ? (
                     <GroupPanel
                       key={invite}
@@ -678,10 +701,7 @@ export default function Workspace({ hasSession }: { hasSession: boolean }) {
                       }}
                     />
                   ) : (
-                    <>
-                      {panel}
-                      <StartGroup cart={cart} share={share} busy={busy} />
-                    </>
+                    panel
                   )}
                 </div>
               ) : view === "Orders" ? (

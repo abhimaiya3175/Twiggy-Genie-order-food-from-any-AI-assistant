@@ -439,6 +439,9 @@ test("search, drawer editing, changing constraints, keyboard, cross-tab invalida
   await bar.click();
   const sheet = page.getByRole("dialog");
   await expect(sheet).toContainText("Sweet Corner 85");
+  await expect(
+    sheet.getByRole("button", { name: "Start group order" }),
+  ).toBeInViewport();
   await sheet.getByRole("button", { name: /Increase/ }).click();
   await expect(sheet).toContainText("₹544");
   await geometry(page);
@@ -640,6 +643,44 @@ test("a named multi-item prompt edits both lines together and a lowered budget c
   await expect(page.locator("aside .line")).toHaveCount(2);
   await expect(page.locator("aside")).toContainText("2 × Masala Dosa");
   await expect(page.locator("aside")).toContainText("1 × Medu Vada");
+  await expect(button(page, "Start group order")).toBeInViewport();
+  await page.locator("nav button").filter({ hasText: "Cart" }).click();
+  for (const width of widths) {
+    await screen(page, width);
+    await geometry(page);
+    await expect(button(page, "Start group order")).toBeInViewport({
+      ratio: 1,
+    });
+    const basket = page.locator(".cart-page .basket");
+    const [first, second] = await basket.locator(".line").evaluateAll((lines) =>
+      lines.map((line) => {
+        const price = line
+          .querySelector("strong.price")!
+          .getBoundingClientRect();
+        const controls = line
+          .querySelector(".line-controls")!
+          .getBoundingClientRect();
+        return {
+          right: price.right,
+          left: controls.left,
+          width: controls.width,
+        };
+      }),
+    );
+    expect(first).toEqual(second);
+    const items = (await basket.boundingBox())!;
+    const summary = (await page.locator(".cart-summary").boundingBox())!;
+    if (width >= 1024) {
+      expect(summary.y).toBeCloseTo(items.y);
+      expect(summary.x).toBeGreaterThan(items.x + items.width);
+    } else {
+      expect(summary.x).toBeCloseTo(items.x);
+      expect(summary.width).toBeCloseTo(items.width);
+      expect(summary.y).toBeGreaterThan(items.y + items.height);
+    }
+  }
+  await screen(page, 1440);
+  await button(page, "Genie chat").click();
   await send(page, "Set my default budget to ₹299");
   await button(page, "View budget options in chat").click();
   await button(page, "Allow for this order only").click();

@@ -10,6 +10,7 @@ import {
   ArrowRight,
   Check,
   ReceiptText,
+  Store,
   Utensils,
 } from "lucide-react";
 import {
@@ -31,35 +32,32 @@ function spice(x: { min_spice?: number; max_spice?: number }) {
     ? "Spice " + (x.min_spice ?? 0) + "–" + (x.max_spice ?? 5)
     : null;
 }
-export function Lines({
-  cart,
-  edit,
-  breakdown,
-  busy,
-}: {
-  cart: Pick<Cart, "items" | "total" | "eta_minutes">;
+type LinesProps = {
+  cart: Pick<Cart, "items" | "total">;
   edit?: Edit;
-  breakdown?: boolean;
   busy: boolean;
-}) {
+};
+function CartItems({ cart, edit, busy }: LinesProps) {
   return (
-    <>
+    <div className="cart-items">
       {cart.items.map((line) => {
         const { dish: d, quantity: q, line_total: t } = line;
         return (
           <div key={d.dish_id} className="line">
-            <div>
+            <div className="line-description">
               <b>
                 <span className="price">{q} ×</span> {d.name}
               </b>
-              <small>
-                <span className="price">{money(d.price)} each</span> ·{" "}
-                {d.veg_type === "veg"
-                  ? "Veg"
-                  : d.veg_type === "egg"
-                    ? "Egg"
-                    : "Non-veg"}{" "}
-                · Spice {d.spice_level}/5
+              <small className="line-meta">
+                <span className="price">{money(d.price)} each</span>
+                <span>
+                  {d.veg_type === "veg"
+                    ? "Veg"
+                    : d.veg_type === "egg"
+                      ? "Egg"
+                      : "Non-veg"}
+                </span>
+                <span>Spice {d.spice_level}/5</span>
               </small>
               <small>
                 {d.allergens.length
@@ -69,16 +67,22 @@ export function Lines({
               {spice(line) && (
                 <small>Requested {spice(line)?.toLowerCase()}</small>
               )}
-              {edit && (
+            </div>
+            {edit && (
+              <div
+                className="line-controls"
+                role="group"
+                aria-label={"Quantity of " + d.name}
+              >
                 <div className="stepper">
                   <button
-                    disabled={busy}
-                    aria-label={(q === 1 ? "Remove " : "Decrease ") + d.name}
+                    disabled={busy || q === 1}
+                    aria-label={"Decrease " + d.name}
                     onClick={() => edit(d, q - 1)}
                   >
-                    {q === 1 ? <Trash2 /> : <Minus />}
+                    <Minus />
                   </button>
-                  {q}
+                  <span>{q}</span>
                   <button
                     disabled={busy || q >= 20}
                     aria-label={"Increase " + d.name}
@@ -86,43 +90,83 @@ export function Lines({
                   >
                     <Plus />
                   </button>
-                  {q > 1 && (
-                    <button
-                      disabled={busy}
-                      aria-label={"Remove " + d.name}
-                      onClick={() => edit(d, 0)}
-                    >
-                      <Trash2 />
-                    </button>
-                  )}
                 </div>
-              )}
-            </div>
+                <button
+                  className="icon remove-line"
+                  disabled={busy}
+                  aria-label={"Remove " + d.name}
+                  title={"Remove " + d.name}
+                  onClick={() => edit(d, 0)}
+                >
+                  <Trash2 />
+                </button>
+              </div>
+            )}
             <strong className="price">{money(t)}</strong>
           </div>
         );
       })}
-      {breakdown && (
-        <div className="receipt">
-          <div className="row">
-            <span>Subtotal</span>
-            <span className="price">{money(cart.total)}</span>
-          </div>
-          <div className="row">
-            <span>Demo delivery</span>
-            <span>Free</span>
-          </div>
-          <div className="row">
-            <span>Estimated delivery</span>
-            <b>{cart.eta_minutes} min</b>
-          </div>
-        </div>
-      )}
-      <div className="total row">
-        <b>Total</b>
-        <strong className="price">{money(cart.total)}</strong>
-      </div>
+    </div>
+  );
+}
+function Total({ amount }: { amount: number }) {
+  return (
+    <div className="total row">
+      <b>Total</b>
+      <strong className="price">{money(amount)}</strong>
+    </div>
+  );
+}
+export function Lines(props: LinesProps) {
+  return (
+    <>
+      <CartItems {...props} />
+      <Total amount={props.cart.total} />
     </>
+  );
+}
+function Summary({
+  cart,
+  busy,
+  checkout,
+}: {
+  cart: Cart;
+  busy: boolean;
+  checkout: () => void;
+}) {
+  return (
+    <section className="box cart-summary" aria-label="Order summary">
+      <h2>
+        <ReceiptText />
+        Order summary
+      </h2>
+      <div className="receipt">
+        <div className="row">
+          <span>Subtotal</span>
+          <span className="price">{money(cart.total)}</span>
+        </div>
+        <div className="row">
+          <span>Demo delivery</span>
+          <span>Free</span>
+        </div>
+        <div className="row">
+          <span>Estimated delivery</span>
+          <b className="price">{cart.eta_minutes} min</b>
+        </div>
+      </div>
+      <Total amount={cart.total} />
+      <button
+        className="primary wide"
+        disabled={busy || !cart.can_preview}
+        onClick={checkout}
+      >
+        Demo checkout <ArrowRight />
+      </button>
+      <small>
+        <ShieldCheck />
+        Simulation only · No payment
+      </small>
+    </section>
   );
 }
 function Countdown({ expiry }: { expiry: string }) {
@@ -223,6 +267,7 @@ export function CartPanel({
   settings,
   explore,
   checkout,
+  groupAction,
 }: {
   cart: Cart;
   busy: boolean;
@@ -233,6 +278,7 @@ export function CartPanel({
   settings: () => void;
   explore: () => void;
   checkout?: () => void;
+  groupAction: React.ReactNode;
 }) {
   const r = cart.constraints;
   const rules = [
@@ -245,79 +291,90 @@ export function CartPanel({
   ].filter(Boolean);
   const count = quantity(cart);
   return (
-    <section className="box basket">
-      <div className="row">
-        <h2>
-          <ShoppingBag />
-          Your cart
-        </h2>
-        <span className="badge">
-          {count} {count === 1 ? "item" : "items"}
-        </span>
-      </div>
-      {cart.restaurant_name && (
-        <p className="restaurant">{cart.restaurant_name}</p>
-      )}
-      {rules.length > 0 && (
-        <div className="limits">
-          <small>Cart preferences</small>
-          <div className="traits">
-            {rules.map((x) => (
-              <span className="badge" key={x}>
-                {x}
-              </span>
-            ))}
+    <>
+      <section className="box basket">
+        <div className="basket-heading">
+          <div className="row">
+            <h2>
+              <ShoppingBag />
+              Your cart
+            </h2>
+            <span className="badge">
+              {count} {count === 1 ? "item" : "items"}
+            </span>
           </div>
+          {groupAction}
         </div>
-      )}
-      {count ? (
-        <Lines cart={cart} edit={edit} busy={busy} breakdown={!!checkout} />
-      ) : (
-        <div className="empty">
-          <span>
-            <ShoppingBag />
-          </span>
-          <strong>Your cart is empty</strong>
-          <p>Your picks will appear here.</p>
-          <button onClick={explore}>
-            Explore restaurants <ArrowRight />
-          </button>
-        </div>
-      )}
-      {cart.issues.map((code) => (
-        <p role="alert" key={code}>
-          {code === "BUDGET_EXCEEDED"
-            ? money(cart.total - cart.budget) +
-              " over your " +
-              money(cart.budget) +
-              " limit. Reduce the quantity or review your budget."
-            : explain(code)}
-        </p>
-      ))}
-      {cart.issues.length === 1 &&
-        cart.issues[0] === "BUDGET_EXCEEDED" &&
-        cart.total <= (r?.max_total ?? 100000) && (
-          <button
-            disabled={busy}
-            onClick={() => send("Preview", "Review budget options")}
-          >
-            View budget options in chat
-          </button>
+        {(!!count || !!rules.length) && (
+          <div className="basket-venue row">
+            {cart.restaurant_name && (
+              <p className="restaurant">
+                <Store />
+                {cart.restaurant_name}
+              </p>
+            )}
+            <button
+              className="quiet clear-cart"
+              disabled={busy}
+              onClick={() => send("Clear cart")}
+            >
+              Clear cart
+            </button>
+          </div>
         )}
-      {!!cart.issues.length && (
-        <button onClick={settings}>Edit preferences</button>
-      )}
-      {checkout && !!count ? (
-        <button
-          className="primary wide"
-          disabled={busy || !cart.can_preview}
-          onClick={checkout}
-        >
-          Demo checkout <ArrowRight />
-        </button>
-      ) : (
-        !checkout &&
-        (!!count || preview) && (
+        {rules.length > 0 && (
+          <div className="limits">
+            <small>Cart preferences</small>
+            <div className="traits">
+              {rules.map((x) => (
+                <span className="badge" key={x}>
+                  {x}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+        {count ? (
+          <>
+            <CartItems cart={cart} edit={edit} busy={busy} />
+            {!checkout && <Total amount={cart.total} />}
+          </>
+        ) : (
+          <div className="empty">
+            <span>
+              <ShoppingBag />
+            </span>
+            <strong>Your cart is empty</strong>
+            <p>Your picks will appear here.</p>
+            <button className="primary" onClick={explore}>
+              Explore restaurants <ArrowRight />
+            </button>
+          </div>
+        )}
+        {cart.issues.map((code) => (
+          <p role="alert" key={code}>
+            {code === "BUDGET_EXCEEDED"
+              ? money(cart.total - cart.budget) +
+                " over your " +
+                money(cart.budget) +
+                " limit. Reduce the quantity or review your budget."
+              : explain(code)}
+          </p>
+        ))}
+        {cart.issues.length === 1 &&
+          cart.issues[0] === "BUDGET_EXCEEDED" &&
+          cart.total <= (r?.max_total ?? 100000) && (
+            <button
+              disabled={busy}
+              onClick={() => send("Preview", "Review budget options")}
+            >
+              View budget options in chat
+            </button>
+          )}
+        {!!cart.issues.length && (
+          <button onClick={settings}>Edit preferences</button>
+        )}
+        {!checkout && (!!count || preview) && (
           <button
             className={"primary wide" + (preview?.second ? " amber" : "")}
             disabled={busy || (!preview && !cart.can_preview)}
@@ -330,19 +387,12 @@ export function CartPanel({
                 : "Review order"}
             <ArrowRight />
           </button>
-        )
+        )}
+      </section>
+      {checkout && !!count && (
+        <Summary cart={cart} busy={busy} checkout={checkout} />
       )}
-      {(!!count || !!rules.length) && (
-        <button
-          className="quiet wide"
-          disabled={busy}
-          onClick={() => send("Clear cart")}
-        >
-          <Trash2 />
-          Clear cart
-        </button>
-      )}
-    </section>
+    </>
   );
 }
 export type OrderActions = { cancel: (o: Order) => void; busy: boolean };
