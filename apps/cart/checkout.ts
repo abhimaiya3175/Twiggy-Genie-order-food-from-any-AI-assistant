@@ -24,8 +24,13 @@ type User = {
     string,
     { quantity: number; min_spice?: number; max_spice?: number }
   >;
-  rules: Rules;
+  // Only populated by a version-checked delegated write. Never part of caller constraints.
+  rules: Rules & { allowance?: { amount: number; profileVersion: number } };
 };
+function orderBudget(u: User) {
+  const grant = u.rules.allowance;
+  return grant?.profileVersion === u.version ? grant.amount : undefined;
+}
 export function fingerprint(obj: unknown): string {
   return digest(
     JSON.stringify(obj, (_, v) =>
@@ -45,6 +50,12 @@ function edit(u: User, x: z.infer<typeof inputs.add_to_cart>) {
     to = x.replacement_dish_id,
     q = x.quantity;
   const lines = u.lines;
+  if (x.items) {
+    check(action === "add" && !id && !q && !to, "INVALID_EDIT", 422);
+    for (const item of x.items)
+      edit(u, { ...item, constraints: x.constraints });
+    return;
+  }
   if (action === "clear") {
     check(!id && !q && !to && !x.constraints, "INVALID_EDIT", 422);
     u.lines = {};
@@ -61,6 +72,7 @@ function edit(u: User, x: z.infer<typeof inputs.add_to_cart>) {
   if (action === "remove") {
     check(!q && !x.constraints, "INVALID_EDIT", 422);
     delete lines[id];
+    if (!Object.keys(lines).length) delete u.rules.allowance;
     return;
   }
   if (action === "set") check(q, "MISSING_QUANTITY", 422);
@@ -82,7 +94,7 @@ async function cart(db: DB, u: User) {
   const p = u.profile,
     ids = Object.keys(u.lines);
   const rules = merge(
-    { exclude_allergens: p.allergens, max_total: p.budget },
+    { exclude_allergens: p.allergens, max_total: orderBudget(u) ?? p.budget },
     u.rules,
   );
   const rows = await catalog(db, p, undefined, ids);
@@ -108,6 +120,7 @@ async function cart(db: DB, u: User) {
   });
   const total = items.reduce((n, i) => n + i.line_total, 0);
   if (total > rules.max_total!) problems.add("BUDGET_EXCEEDED");
+  const { allowance: _allowance, ...constraints } = u.rules;
   return {
     revisions: rows.map((r) => r.revision),
     name: rows[0]?.r.name,
@@ -115,7 +128,7 @@ async function cart(db: DB, u: User) {
       cart_id: u.cart_id,
       restaurant_name: rows[0]?.r.name,
       constraints: {
-        ...u.rules,
+        ...constraints,
         max_total: u.rules.max_total === 100000 ? undefined : u.rules.max_total,
         max_eta_minutes:
           (u.rules.max_eta_minutes ?? Infinity) > 240
@@ -127,6 +140,7 @@ async function cart(db: DB, u: User) {
       total,
       currency: "INR",
       budget: rules.max_total,
+      order_budget: orderBudget(u),
       restaurant_id: rows[0]?.r.restaurant_id ?? null,
       eta_minutes: items.length
         ? Math.max(...items.map((i) => i.dish.eta_minutes))
@@ -222,20 +236,27 @@ async function run(
   ranks: Map<string, number>,
 ) {
   const uid = u.id;
-  if (t === "search_restaurants")
+  if (t === "search_restaurants") {
+    const { price_check, ...filters } = inputs[t].parse(raw);
+    if (price_check)
+      check(a.kind === "delegate" && filters.query, "NOT_PERMITTED", 403);
     return search(
       db,
-      u.profile,
+      {
+        ...u.profile,
+        budget: price_check ? 100000 : (orderBudget(u) ?? u.profile.budget),
+      },
       u.rules,
-      inputs[t].parse(raw),
+      filters,
       undefined,
       ranks,
     );
+  }
   if (t === "get_menu") {
     const x = inputs[t].parse(raw);
     return search(
       db,
-      u.profile,
+      { ...u.profile, budget: orderBudget(u) ?? u.profile.budget },
       u.rules,
       x.filters ?? {},
       x.restaurant_id,
@@ -304,15 +325,44 @@ async function run(
         r.min_spice = u.rules.min_spice;
         r.max_spice = u.rules.max_spice;
       }
-      u.rules = r;
+      u.rules = { ...r, allowance: u.rules.allowance };
     }
-    if (t === "add_to_cart" || (x.constraints && !usual)) u.revision++;
+    if (x.order_budget) {
+      check(
+        a.kind === "delegate" &&
+          x.expected_version &&
+          !usual &&
+          x.order_budget > u.profile.budget,
+        "NOT_PERMITTED",
+        403,
+      );
+      u.rules.allowance = { amount: x.order_budget, profileVersion: u.version };
+    }
+    if (t === "add_to_cart" || x.order_budget || (x.constraints && !usual))
+      u.revision++;
     const quoted = suggestion ? { ...u, ...suggestion } : u;
     const snapshot = await cart(db, quoted);
     const c = snapshot.cart;
     if (originalVenue)
       check(originalVenue === c.restaurant_id, "DIFFERENT_RESTAURANT");
-    if (x.action !== "remove") check(!c.issues.length, c.issues[0]);
+    if (x.order_budget) check(c.total === x.order_budget, "STALE_CART");
+    if (x.action !== "remove" && c.issues.length) {
+      if (
+        a.kind === "delegate" &&
+        !usual &&
+        c.issues.length === 1 &&
+        c.issues[0] === "BUDGET_EXCEEDED" &&
+        c.total <= (u.rules.max_total ?? 100000)
+      ) {
+        // Return a quote only. No lines, rules or previews are written.
+        return {
+          code: "BUDGET_EXCEEDED",
+          total: c.total,
+          budget: u.profile.budget,
+        };
+      }
+      throw new Failure(c.issues[0]);
+    }
     await db.query(
       "update checkout.users set lines=$2,rules=$3,revision=$4 where id=$1",
       [uid, u.lines, u.rules, u.revision],

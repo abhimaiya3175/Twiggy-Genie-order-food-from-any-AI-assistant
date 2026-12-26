@@ -84,6 +84,11 @@ export const filters = rules.extend(
 );
 export type Filters = z.infer<typeof filters>;
 const write = {
+  order_budget: money
+    .optional()
+    .describe(
+      "Chat only. Exact approved total for this cart, checked against the current version.",
+    ),
   expected_version: int
     .optional()
     .describe("Latest cart version from view_cart"),
@@ -91,9 +96,18 @@ const write = {
   constraints: rules.optional(),
 };
 export const inputs = {
-  search_restaurants: filters.describe(
-    "Filter open restaurants by city, venue, dish, diet, allergens, spice, INR total for the quantity and ETA in minutes.",
-  ),
+  search_restaurants: filters
+    .extend({
+      price_check: z
+        .literal(true)
+        .optional()
+        .describe(
+          "Chat only. Price lookup for an explicitly requested dish before checking the full cart total.",
+        ),
+    })
+    .describe(
+      "Filter open restaurants by city, venue, dish, diet, allergens, spice, INR total for the quantity and ETA in minutes.",
+    ),
   get_menu: z.strictObject({
     restaurant_id: rid.describe("Restaurant ID from search_restaurants"),
     filters: filters
@@ -104,6 +118,14 @@ export const inputs = {
   }),
   add_to_cart: z.strictObject({
     ...write,
+    items: z
+      .array(z.strictObject({ dish_id: did, quantity }))
+      .min(1)
+      .max(20)
+      .optional()
+      .describe(
+        "Add these servings together in one transaction instead of a single dish_id.",
+      ),
     action: z
       .enum(["add", "set", "remove", "replace", "clear"])
       .optional()
@@ -201,6 +223,7 @@ const cart = z.object({
   currency,
   eta_minutes: int.nullable(),
   budget: money,
+  order_budget: money.optional(),
   issues: z.array(str),
   can_preview: z.boolean(),
 });

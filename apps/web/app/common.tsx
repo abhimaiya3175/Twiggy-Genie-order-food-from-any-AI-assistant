@@ -16,6 +16,8 @@ export type Turn = {
   reply: string;
   tools: Activity[];
   choices?: Dish[];
+  menuTurn?: string;
+  budgetOffer?: { total: number; budget: number; version: number };
   replacement?: boolean;
   names?: Record<string, string>;
   quantity?: number;

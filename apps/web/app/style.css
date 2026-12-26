@@ -1737,6 +1737,41 @@ dialog.sheet {
   white-space: nowrap;
   padding-inline: 10px;
 }
+.picks .stepper {
+  margin-top: 0;
+  background: white;
+  font-variant-numeric: tabular-nums;
+}
+.picks .stepper button {
+  min-width: 0;
+  width: 36px;
+  min-height: 36px;
+  padding: 0;
+  background: transparent;
+}
+.picks .stepper span {
+  min-width: 2ch;
+  text-align: center;
+}
+.cart-quantity {
+  color: var(--ok);
+  font-weight: 650;
+}
+.budget-options {
+  display: flex;
+  flex-wrap: wrap;
+  margin-top: 12px;
+  gap: 8px;
+}
+.budget-options button {
+  border-color: var(--ok);
+  background: #f3fbf2;
+  border-radius: 999px;
+  font-size: 14px;
+}
+.budget-options button:hover:enabled {
+  background: #dff2df;
+}
 @media (max-width: 1080px) and (min-width: 961px) {
   nav button {
     padding-inline: 6px;
@@ -1765,6 +1800,7 @@ dialog.sheet {
   }
   .picks .dish-add {
     display: flex;
+    flex-wrap: wrap;
     flex-direction: row;
     justify-content: space-between;
     width: 100%;

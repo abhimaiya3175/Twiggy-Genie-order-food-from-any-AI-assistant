@@ -99,7 +99,8 @@ export async function execute(a: Actor, tool: Tool, args: unknown) {
     tool,
     args: inputs[tool].parse(args),
   });
-  return result.code === "SECOND_CONFIRMATION_REQUIRED"
+  return result.code === "SECOND_CONFIRMATION_REQUIRED" ||
+    result.code === "BUDGET_EXCEEDED"
     ? result
     : outputs[tool].parse(result);
 }

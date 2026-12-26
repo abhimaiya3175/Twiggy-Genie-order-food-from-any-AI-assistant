@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import {
   Plus,
+  Minus,
   Star,
   Search,
   Clock3,
@@ -16,7 +17,7 @@ import { api, problem, money, named, type Cart, type Edit } from "./common";
 export function DishCard({
   dish: d,
   restaurant,
-  servings = 1,
+  servings: initial = 1,
   inChat = false,
   replacement = false,
   disabled,
@@ -29,9 +30,10 @@ export function DishCard({
   inChat?: boolean;
   replacement?: boolean;
   disabled: boolean;
-  add: () => void;
+  add: (servings: number) => void;
   count?: number;
 }) {
+  const [servings, setServings] = useState(initial);
   return (
     <div className="dish">
       <div>
@@ -63,6 +65,29 @@ export function DishCard({
       </div>
       <div className="dish-add">
         <strong className="price">{money(d.price * servings)}</strong>
+        {inChat && !replacement && (
+          <div
+            className="stepper"
+            role="group"
+            aria-label={"Servings of " + d.name}
+          >
+            <button
+              disabled={disabled || servings <= 1}
+              aria-label={"Fewer servings of " + d.name}
+              onClick={() => setServings((n) => n - 1)}
+            >
+              <Minus />
+            </button>
+            <span aria-live="polite">{servings}</span>
+            <button
+              disabled={disabled || servings >= 20}
+              aria-label={"More servings of " + d.name}
+              onClick={() => setServings((n) => n + 1)}
+            >
+              <Plus />
+            </button>
+          </div>
+        )}
         <button
           disabled={disabled}
           aria-label={
@@ -77,7 +102,7 @@ export function DishCard({
             " from " +
             restaurant
           }
-          onClick={add}
+          onClick={() => add(servings)}
         >
           {!replacement && <Plus />}
           {replacement
@@ -90,7 +115,11 @@ export function DishCard({
                 ? servings + " ×"
                 : "Add"}
         </button>
-        {!!count && <small>{count} in cart</small>}
+        {!!count && (
+          <small className="cart-quantity" aria-live="polite">
+            {inChat ? "In cart: " + count : count + " in cart"}
+          </small>
+        )}
       </div>
     </div>
   );

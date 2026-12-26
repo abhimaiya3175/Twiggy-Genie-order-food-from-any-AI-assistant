@@ -190,8 +190,8 @@ export default function Workspace({ hasSession }: { hasSession: boolean }) {
           Date.parse(last.preview.expires_at) > Date.now()
         )
           setPreview(last.preview);
-        if (last?.choices && last.cart?.version === c.version)
-          setChoice(last.id);
+        if (last?.cart?.version === c.version)
+          setChoice(last.choices ? last.id : last.menuTurn);
       } catch (e) {
         if (signal?.aborted) return;
         if (e instanceof Problem && e.code === "NOT_FOUND")
@@ -357,6 +357,9 @@ export default function Workspace({ hasSession }: { hasSession: boolean }) {
             conversation_id: chat,
             sessionId: chat,
             client_turn_id: id,
+            cart_version: /^add \d+ d\d{4}$/i.test(message)
+              ? version
+              : undefined,
             message,
             preview_ref: preview?.preview_ref,
           },
@@ -395,11 +398,13 @@ export default function Workspace({ hasSession }: { hasSession: boolean }) {
           if (!turn.preview.usual) setCart(turn.preview.cart);
         }
         if (turn.choices) setChoice(id);
+        if (turn.menuTurn) setChoice(turn.menuTurn);
+        if (turn.budgetOffer) open("Genie chat");
         const placed =
           turn.order &&
           turn.tools.some((t) => t.name === "place_order" && t.ok);
         if (inCart && placed) open("Orders");
-        if (inCart && turn.notice && !turn.preview)
+        if (inCart && turn.notice && !turn.preview && !turn.budgetOffer)
           setError(explain(turn.notice));
         if (turn.notice === "STALE_PROFILE")
           setAccount(await api<Account>("profile"));
@@ -424,7 +429,24 @@ export default function Workspace({ hasSession }: { hasSession: boolean }) {
       }
     });
   }
-  const edit: Edit = (dish, n, add = false) =>
+  const edit: Edit = (dish, n, add = false) => {
+    const current =
+      cart?.items.find((line) => line.dish.dish_id === dish.dish_id)
+        ?.quantity ?? 0;
+    const extra = add ? n : n - current;
+    // Hand off only predicted overages. The server re-prices and validates the edit.
+    if (
+      cart &&
+      extra > 0 &&
+      cart.total + extra * dish.price > cart.budget &&
+      cart.total + extra * dish.price <= (cart.constraints?.max_total ?? 100000)
+    ) {
+      send(
+        "Add " + extra + " " + dish.dish_id,
+        "Add " + extra + " × " + dish.name,
+      );
+      return;
+    }
     void run(async () => {
       invalidate();
       const c = await api<Cart>("cart/items", {
@@ -437,6 +459,7 @@ export default function Workspace({ hasSession }: { hasSession: boolean }) {
       setCart(c);
       channel.current?.postMessage("refresh");
     });
+  };
   if (!checked)
     return (
       <main className="loading">
@@ -590,6 +613,7 @@ export default function Workspace({ hasSession }: { hasSession: boolean }) {
           {!drawer && notice}
           <div className="chat-slot" hidden={view !== "Genie chat"}>
             <Chat
+              cart={cart}
               orders={orders}
               account={account}
               turns={turns}

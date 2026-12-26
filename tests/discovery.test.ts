@@ -5,7 +5,7 @@ import type { Dish } from "../lib/schema";
 
 function conversation(token: string, sessionId?: string) {
   let conversation_id: string | undefined;
-  return async (message: string) => {
+  return async (message: string, preview_ref?: string) => {
     const response = await fetch(base + "/api/chat", {
       method: "POST",
       headers: {
@@ -14,6 +14,7 @@ function conversation(token: string, sessionId?: string) {
       },
       body: JSON.stringify({
         message,
+        preview_ref,
         ...(sessionId ? { sessionId } : { conversation_id }),
         client_turn_id: crypto.randomUUID(),
       }),
@@ -34,6 +35,132 @@ function conversation(token: string, sessionId?: string) {
     };
   };
 }
+it("keeps one menu active across different adds and sums repeated servings", async () => {
+  const ask = conversation(await user(5000));
+  const menu = await ask("show the menu for Sweet Corner 85");
+  const [a, b] = menu.choices.items as Dish[];
+  const first = await ask("Add 2 " + a.dish_id);
+  expect(first.menu_active).toBeDefined();
+  const next = await ask("Add 1 " + b.dish_id);
+  expect(next.menu_active).toEqual(first.menu_active);
+  const cart = (await ask("Add 1 " + a.dish_id)).preview.cart;
+  expect(cart.items).toHaveLength(2);
+  expect(cart.total).toBe(3 * a.price + b.price);
+}, 20000);
+it("resolves a single multi-dish prompt to one atomic cart edit and one preview", async () => {
+  const token = await user(5000);
+  const ask = conversation(token);
+  const added = await ask("Add 2 Masala Dosa and 1 Medu Vada");
+  expect(added.tools.filter((t: string) => t === "add_to_cart")).toHaveLength(
+    1,
+  );
+  expect(added.preview.cart.items).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        quantity: 2,
+        dish: expect.objectContaining({
+          name: expect.stringMatching(/Masala Dosa/i),
+        }),
+      }),
+      expect.objectContaining({
+        quantity: 1,
+        dish: expect.objectContaining({
+          name: expect.stringMatching(/Medu Vada/i),
+        }),
+      }),
+    ]),
+  );
+  const blocked = await ask("Add 2 Masala Dosa and 1 Imaginary Dish");
+  expect(blocked.preview).toBeUndefined();
+  expect((await request("cart", token)).data.total).toEqual(
+    added.preview.total,
+  );
+}, 20000);
+it("quotes a failed add, retries at the exact one-order cap and expires it after placement", async () => {
+  const token = await user(299);
+  const ask = conversation(token);
+  const blocked = await ask("Add 2 D2114");
+  expect(blocked.budget_offer).toMatchObject({ budget: 299, total: 544 });
+  expect(blocked.reply.message).toMatch(/₹544.*₹299/);
+  expect((await request("cart", token)).data.total).toBe(0);
+  const allowed = await ask("Allow for this order only");
+  expect(allowed.preview.cart).toMatchObject({ order_budget: 544, total: 544 });
+  expect(allowed.preferences).toBeUndefined();
+  expect((await request("orders", token)).data.orders).toHaveLength(0);
+  const placed = await ask("yes", allowed.preview.preview_ref);
+  expect(placed.order.total).toBe(544);
+  expect((await request("cart", token)).data).toMatchObject({
+    budget: 299,
+    total: 0,
+  });
+  expect((await ask("Allow for this order only")).preview).toBeUndefined();
+}, 20000);
+it("recovers checkout after lowering the budget, supports a saved raise and invalidates stale offers", async () => {
+  const token = await user(900);
+  const ask = conversation(token);
+  await ask("order D2114");
+  await ask("set my budget to ₹200");
+  expect((await ask("checkout")).budget_offer.total).toBe(272);
+  const allowed = await ask("Allow for this order only");
+  expect(allowed.preview.cart.order_budget).toBe(272);
+  await ask("clear cart");
+  expect((await request("cart", token)).data.budget).toBe(200);
+  const over = await ask("Add 2 D2114");
+  expect(over.budget_offer.total).toBe(544);
+  const saved = await ask("Raise budget to ₹544");
+  expect(saved.preferences.budget).toBe(544);
+  expect(saved.preview.total).toBe(544);
+  expect(
+    (await conversation(token)("show my preferences")).reply.message,
+  ).toContain("₹544");
+  await ask("make it three");
+  await request("cart/items", token, { action: "clear" });
+  expect((await ask("Allow for this order only")).notice.code).toBe(
+    "STALE_CART",
+  );
+  expect((await request("cart", token)).data.total).toBe(0);
+}, 30000);
+it("never applies partial batches, unapproved allowances or budget exceptions to diet and allergy failures", async () => {
+  const token = await user(299);
+  for (const [bad, code] of [
+    ["D2121", "DIET"],
+    ["D2103", "ALLERGEN"],
+  ]) {
+    const failed = await request("cart/items", token, {
+      items: [
+        { dish_id: "D2114", quantity: 1 },
+        { dish_id: bad, quantity: 1 },
+      ],
+    });
+    expect(failed.status).toBe(409);
+    expect(failed.data.code).toBe(code);
+  }
+  const attempt = await request("cart/items", token, {
+    dish_id: "D2114",
+    quantity: 2,
+    order_budget: 544,
+    expected_version: 1,
+  });
+  expect(attempt.status).toBe(403);
+  expect((await request("cart", token)).data.total).toBe(0);
+  const ask = conversation(token);
+  const bad = await ask("Add 1 D2114 and 1 D2103");
+  expect(bad.budget_offer).toBeUndefined();
+  expect(bad.preview).toBeUndefined();
+  expect((await ask("Allow for this order only")).preview).toBeUndefined();
+}, 20000);
+it("asks before choosing a higher saved budget and preserves a stricter menu limit on a batch", async () => {
+  const token = await user(500);
+  const ask = conversation(token);
+  const question = await ask("make my budget higher");
+  expect(question.preferences).toBeUndefined();
+  expect((await ask("₹1,000")).preferences.budget).toBe(1000);
+  await ask("Show the menu for Sweet Corner 85 under ₹500");
+  const over = await ask("Add 2 Masala Dosa and 1 Medu Vada");
+  expect(over.budget_offer).toBeUndefined();
+  expect(over.preview).toBeUndefined();
+  expect((await request("cart", token)).data.items).toEqual([]);
+}, 15000);
 it("keeps a menu scoped to its venue across follow-ups and edits the correct cart line", async () => {
   const token = await user(5000);
   const ask = conversation(token);

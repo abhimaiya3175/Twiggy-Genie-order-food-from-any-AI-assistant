@@ -236,6 +236,7 @@ export function CartPanel({
 }) {
   const r = cart.constraints;
   const rules = [
+    cart.order_budget ? money(cart.order_budget) + " this order only" : null,
     r?.max_total ? money(r.max_total) + " limit" : null,
     r?.diet ? diets[r.diet] : null,
     r?.max_eta_minutes ? "Within " + r.max_eta_minutes + " min" : null,
@@ -293,6 +294,16 @@ export function CartPanel({
             : explain(code)}
         </p>
       ))}
+      {cart.issues.length === 1 &&
+        cart.issues[0] === "BUDGET_EXCEEDED" &&
+        cart.total <= (r?.max_total ?? 100000) && (
+          <button
+            disabled={busy}
+            onClick={() => send("Preview", "Review budget options")}
+          >
+            View budget options in chat
+          </button>
+        )}
       {!!cart.issues.length && (
         <button onClick={settings}>Edit preferences</button>
       )}

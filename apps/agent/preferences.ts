@@ -38,7 +38,7 @@ export const preferenceInput = z
   .refine((p) => Object.keys(p).length > 0);
 type Change = z.infer<typeof preferenceInput>;
 type Intent =
-  | { kind: "show" | "reset" | "invalid" }
+  | { kind: "show" | "reset" | "invalid" | "askBudget" }
   | { kind: "update"; fields: Change; allergyMode?: "add" | "remove" };
 const dietNames: Record<string, Change["diet"]> = {
   veg: "veg",
@@ -89,6 +89,12 @@ export function preferenceIntent(message: string): Intent | undefined {
       : { kind: "invalid" };
   };
   if (
+    /^(?:(?:raise|increase) (?:my )?(?:default )?budget(?: limit)?|make (?:my )?(?:default )?budget higher)$/.test(
+      s,
+    )
+  )
+    return { kind: "askBudget" };
+  if (
     /^(?:clear|remove) (?:my )?(?:default |saved )?budget(?: limit| cap)?$/.test(
       s,
     )
@@ -115,6 +121,10 @@ export function preferenceIntent(message: string): Intent | undefined {
   }
   const text = s
     .replace(/^remember (?:that )?/, "")
+    .replace(
+      /^(?:raise|increase) (?=(?:my )?(?:default |saved )?budget\b)/,
+      "set ",
+    )
     .replace(
       /^always keep it (?=under|below|within|less than|at most|up to|no more than)/,
       "my budget ",
@@ -185,7 +195,12 @@ export function preferenceIntent(message: string): Intent | undefined {
 }
 
 export function changesFor(intent: Intent, current: SavedPreferences) {
-  if (intent.kind === "show" || intent.kind === "invalid") return;
+  if (
+    intent.kind === "show" ||
+    intent.kind === "invalid" ||
+    intent.kind === "askBudget"
+  )
+    return;
   const fields: Change =
     intent.kind === "reset"
       ? {

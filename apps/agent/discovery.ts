@@ -62,7 +62,7 @@ export function present(
 }
 
 // Preserve only explicitly supplied restrictions, without the domain's internal unlimited sentinels.
-function combine(a: Rules = {}, b: Rules) {
+export function combine(a: Rules = {}, b: Rules) {
   const both = merge(a, b);
   const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
   return Object.fromEntries(

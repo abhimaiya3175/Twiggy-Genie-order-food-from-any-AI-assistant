@@ -35,6 +35,12 @@ Try “Show my preferences”, “I’m vegetarian”, “Remember I’m allergi
 
 Genie can run without a provider using an English and Hinglish parser, dish IDs, menu choices and explicit controls. For Gemini 3.5 Flash-Lite, configure the server with a Google AI Studio key, `GENIE_MODEL=gemini-3.5-flash-lite`, its matching price record, and a positive daily budget. This sends the current food request, up to 12 complete recent user and Genie exchanges, a rolling topic and restaurant summary, ordering preferences, cart summary and recently referenced dishes to Google. The profile projection excludes the address, coordinates and credentials. Avoid private details in messages. The AI SDK requests a typed read-only proposal. The controller owns writes and approval handling. Unsupported language can require clarification. The provider benchmark below exercises the local gateway. Repeat the acceptance run on each deployment.
 
+### Adding several dishes and adjusting a budget
+
+Open a restaurant menu in chat, select the number of servings on each card and press **Add to cart**. The count on the card shows how many are already in the cart. Another click adds the selected quantity again. You can also say “Add 2 Masala Dosa and 1 Medu Vada”. Genie looks for a single restaurant that can supply the whole list. An unresolved dish or failed eligibility check leaves all lines unchanged. The existing six-call limit allows three distinct dish lookups per turn, or up to 20 lines when all items are already on the active menu.
+
+When only the saved budget blocks a change, **Raise budget to ₹…** saves the displayed amount in Settings. **Allow for this order only** keeps the saved budget and applies the exact quoted limit to this cart. Both actions retry the proposed change and open a preview for separate confirmation. Clearing the cart, removing the final item, placing an order or changing the profile ends the temporary allowance. A stricter meal-specific cap, diet and allergen exclusions still apply.
+
 ## Neon preview
 
 Follow [the deployment guide](DEPLOYMENT.md) to connect Vercel, Railway with private RabbitMQ, Neon with pgvector, Upstash Redis and Google AI Studio. Use [the Railway template](ops/railway.env.example) per service and [.env.example](.env.example) for local development. With the CLI set to twiggy-preview, run `pnpm build` then `pnpm preview:neon`. Use `pnpm preview:neon --smoke` for a temporary run through the web proxy and all eight tools. Run local tests from a fresh shell with no exported remote database settings.
@@ -73,6 +79,8 @@ Search accepts an exact `restaurant` name or ID together with dish terms in `que
 Always pass the user's temporary restrictions to cart edits. A discovery call alone leaves the cart unchanged. Use add, set, remove, replace (with replacement_dish_id) or clear as the edit action. Read the version before edits and use one new idempotency key per logical operation. Repeat that same key and arguments only to recover a lost response. Unkeyed additions are distinct.
 
 **Show the full preview and wait for the user to approve it.** External clients are responsible for gathering actual human consent. A bearer with a valid ID can submit it programmatically. Above ₹2,000 the first approved call yields SECOND_CONFIRMATION_REQUIRED in the MCP error text or HTTP 409. Ask again for the exact amount. Submit the same confirmation_id plus the returned challenge_id and a new key. This does not extend the five-minute expiry. A hard budget breach requires changing settings or editing the cart.
+
+For a single atomic batch, call `add_to_cart` with `{"expected_version":1,"items":[{"dish_id":"D2101","quantity":2},{"dish_id":"D2106","quantity":1}]}`. Use the current cart version. The chat-only allowance requires a delegated approval tied to the quoted amount and cart version.
 
 ## Verification
 

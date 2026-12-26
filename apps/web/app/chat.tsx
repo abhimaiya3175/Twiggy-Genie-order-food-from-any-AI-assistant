@@ -20,6 +20,7 @@ import {
 import type { Tool } from "../../../packages/contracts";
 import {
   type Account,
+  type Cart,
   type Order,
   statuses,
   type Turn,
@@ -112,6 +113,7 @@ function ToolLog({
 }
 
 export function Chat({
+  cart,
   orders,
   account,
   turns,
@@ -125,6 +127,7 @@ export function Chat({
   restored,
   jump,
 }: {
+  cart: Cart;
   orders: Order[];
   account: Account;
   turns: Turn[];
@@ -141,6 +144,9 @@ export function Chat({
   const area = useRef<HTMLDivElement>(null),
     composer = useRef<HTMLTextAreaElement>(null);
   const [text, setText] = useState("");
+  const menuScroll = useRef<{ top: number; turn: string; jump: number } | null>(
+    null,
+  );
   useEffect(() => {
     const el = composer.current;
     if (!el) return;
@@ -152,6 +158,19 @@ export function Chat({
     if (!el) return;
     function revealLatest() {
       if (!el?.clientHeight) return;
+      const pinned = menuScroll.current;
+      const latest = turns.at(-1);
+      if (
+        pinned &&
+        pinned.jump === jump &&
+        (streaming || latest?.menuTurn === pinned.turn) &&
+        !latest?.notice &&
+        !latest?.budgetOffer
+      ) {
+        el.scrollTop = pinned.top;
+        return;
+      }
+      menuScroll.current = null;
       const target = el.querySelector(".response:last-child .picks");
       if (target)
         el.scrollTop =
@@ -288,6 +307,33 @@ export function Chat({
                       finished={!!t.complete || !streaming}
                     />
                     {t.reply && <p>{t.reply}</p>}
+                    {t.budgetOffer &&
+                      t === turns.at(-1) &&
+                      t.budgetOffer.version === cart.version && (
+                        <div
+                          className="budget-options"
+                          role="group"
+                          aria-label="Budget options"
+                        >
+                          <button
+                            disabled={busy}
+                            onClick={() =>
+                              send(
+                                "Raise budget to " +
+                                  money(t.budgetOffer!.total),
+                              )
+                            }
+                          >
+                            Raise budget to {money(t.budgetOffer.total)}
+                          </button>
+                          <button
+                            disabled={busy}
+                            onClick={() => send("Allow for this order only")}
+                          >
+                            Allow for this order only
+                          </button>
+                        </div>
+                      )}
                     {linkedOrder && (
                       <span className="badge chat-status">
                         {linkedOrder.restaurant_name} ·{" "}
@@ -303,18 +349,35 @@ export function Chat({
                             inChat
                             replacement={t.replacement}
                             restaurant={t.names?.[d.restaurant_id]}
-                            disabled={busy || choice !== t.id}
+                            disabled={
+                              busy ||
+                              choice !== t.id ||
+                              (!!cart.restaurant_id &&
+                                cart.restaurant_id !== d.restaurant_id)
+                            }
+                            count={
+                              cart.items.find(
+                                (line) => line.dish.dish_id === d.dish_id,
+                              )?.quantity
+                            }
                             servings={t.quantity || 1}
-                            add={() =>
+                            add={(n) => {
+                              if (!t.replacement && area.current)
+                                menuScroll.current = {
+                                  top: area.current.scrollTop,
+                                  turn: t.id,
+                                  jump,
+                                };
                               send(
+                                (t.replacement
+                                  ? "Replace with "
+                                  : "Add " + n + " ") + d.dish_id,
                                 (t.replacement ? "Replace with " : "Add ") +
-                                  d.dish_id,
-                                (t.replacement ? "Replace with " : "Add ") +
-                                  (t.quantity ?? 1) +
+                                  n +
                                   " × " +
                                   d.name,
-                              )
-                            }
+                              );
+                            }}
                           />
                         ))}
                       </div>

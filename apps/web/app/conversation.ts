@@ -10,6 +10,8 @@ import {
   type Preview,
 } from "./common";
 type Event =
+  | { name: "menu_active"; data: { turn: string } }
+  | { name: "budget_offer"; data: NonNullable<Turn["budgetOffer"]> }
   | { name: "preferences"; data: SavedPreferences }
   | { name: "prompt"; data: { text: string } }
   | { name: "tool" | "tool_end"; data: Activity }
@@ -41,6 +43,10 @@ export function fresh(id: string, prompt?: string): Turn {
 }
 export function apply(turn: Turn, e: Event, prior?: Preview): Turn {
   switch (e.name) {
+    case "menu_active":
+      return { ...turn, menuTurn: e.data.turn };
+    case "budget_offer":
+      return { ...turn, budgetOffer: e.data };
     case "prompt":
       return { ...turn, prompt: e.data.text };
     case "tool":

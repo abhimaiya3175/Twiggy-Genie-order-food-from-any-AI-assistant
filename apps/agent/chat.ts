@@ -16,7 +16,8 @@ import {
   type Summary,
 } from "./advice";
 import { orchestrate, type TurnResult, type Route } from "./graph";
-import { discover, focusOn, present, type Focus } from "./discovery";
+import { combine, discover, focusOn, present, type Focus } from "./discovery";
+import { itemList, resolveItems } from "./basket";
 import { endpoint } from "../../packages/config";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -45,6 +46,7 @@ import {
 const input = z.strictObject({
   message: z.string().trim().min(1).max(2000),
   client_turn_id: z.uuid(),
+  cart_version: z.int().positive().optional(),
   conversation_id: z.uuid().optional(),
   sessionId: z.uuid().optional(),
   preview_ref: z.uuid().optional(),
@@ -57,6 +59,14 @@ type State = {
   choices?: Dish[];
   servings?: number;
   choiceVersion?: number;
+  choiceTurn?: string;
+  budgetQuestion?: number;
+  offer?: {
+    total: number;
+    budget: number;
+    version: number;
+    edit?: z.input<typeof inputs.add_to_cart>;
+  };
   replace?: string;
   cancel?: string;
   hinglish?: boolean;
@@ -148,6 +158,9 @@ export async function chat(actor: Actor, raw: unknown) {
     let calls = 0,
       version = 0;
     let selectedIds: string[] = [];
+    const offer = state.offer;
+    delete state.offer;
+    let prefix = "";
     const call = async <T extends Tool>(
       name: T,
       args: z.input<(typeof inputs)[T]>,
@@ -201,6 +214,28 @@ export async function chat(actor: Actor, raw: unknown) {
         } catch {
           throw new Failure("TOOL_FAILED");
         }
+        if (
+          data.code === "BUDGET_EXCEEDED" &&
+          (name === "add_to_cart" || name === "preview_order") &&
+          Number.isInteger(data.total) &&
+          data.total > data.budget &&
+          data.total <= 100000
+        ) {
+          state.offer = {
+            total: data.total,
+            budget: data.budget,
+            version,
+            edit:
+              name === "add_to_cart"
+                ? inputs.add_to_cart.parse(params)
+                : undefined,
+          };
+          send("budget_offer", {
+            total: data.total,
+            budget: data.budget,
+            version,
+          });
+        }
         if (data.code === "SECOND_CONFIRMATION_REQUIRED" && state.pending) {
           state.pending.challenge = data.challenge_id;
           state.pending.ref = randomUUID();
@@ -230,11 +265,17 @@ export async function chat(actor: Actor, raw: unknown) {
       }
       return parsed;
     };
-    const preview = async (version: number, extra?: Rules, usual?: true) => {
+    const preview = async (
+      version: number,
+      extra?: Rules,
+      usual?: true,
+      order_budget?: number,
+    ) => {
       const { confirmation_id, ...p } = await call("preview_order", {
         expected_version: version,
         idempotency_key: turn + ":preview",
         constraints: extra,
+        order_budget,
         usual,
       });
       const dishes = p.cart.items.map((i) => i.dish);
@@ -250,15 +291,36 @@ export async function chat(actor: Actor, raw: unknown) {
         total: p.total,
       };
       send("preview", { ...p, preview_ref: state.pending.ref, usual: !!usual });
+      if (state.choices && state.choiceTurn && !state.replace) {
+        state.choiceVersion = p.cart.version;
+        send("menu_active", { turn: state.choiceTurn });
+      }
       return `${usual ? "Your usual at" : "Review"} ${p.restaurant_name} · ₹${p.total} · ${p.eta_minutes} min.${p.requires_second_confirmation ? " Two approvals required." : ""} ${state.hinglish ? "Simulated order karein? Haan / Nahi" : "Place this simulated order?"}`;
     };
-    const preference = preferenceIntent(x.message);
+    const question = state.budgetQuestion;
+    delete state.budgetQuestion;
+    const answering =
+      question !== undefined &&
+      /^(?:₹|rs\.?|inr)?\s*[\d,]+(?: rupees)?[.!]?$/i.test(x.message);
+    const preference = preferenceIntent(
+      answering ? "Raise budget to " + x.message : x.message,
+    );
+    const once = /^allow (?:it )?for this order only[.!]*$/.test(
+      norm(x.message),
+    );
+    const raise =
+      !!offer &&
+      preference?.kind === "update" &&
+      preference.fields.maxBudget === offer.total &&
+      /^(?:raise|increase)\b/i.test(x.message);
     const processTurn = async (route: Route): Promise<TurnResult> => {
       const s = normalizeRequest(x.message),
         pending = state.pending;
       state.hinglish =
         /\b(haan|nahi|teekha|bina|dikhao|ke andar|do plate)\b/i.test(x.message);
       const c = await call("view_cart", {});
+      if (x.cart_version !== undefined)
+        check(c.version === x.cart_version, "STALE_CART");
       // Keep private session context in the turn closure, outside graph checkpoints.
       const focus = state.focus;
       const memory = {
@@ -316,8 +378,15 @@ export async function chat(actor: Actor, raw: unknown) {
         );
         delete state.pending;
       }
-      if (/^(no|stop|never mind|cancel)[.!]*$/.test(s))
+      if (/^(no|stop|never mind|cancel)[.!]*$/.test(s)) {
+        if (
+          state.choices &&
+          state.choiceTurn &&
+          state.choiceVersion === c.version
+        )
+          send("menu_active", { turn: state.choiceTurn });
         return "I stopped checkout. Your cart is still editable.";
+      }
       const tracking = s.match(
         /^(track|status|cancel)(?: my)?(?: order)?(?: ([a-f0-9-]{36}))?[.!]*$/,
       );
@@ -332,8 +401,69 @@ export async function chat(actor: Actor, raw: unknown) {
         }
         return "Order status: " + o.status.replaceAll("_", " ");
       }
+      if (once || raise) {
+        if (!offer)
+          return "Please try the add or checkout again so I can check the exact amount.";
+        check(
+          c.version === offer.version && c.preferences?.budget === offer.budget,
+          "STALE_CART",
+        );
+        let expected = c.version;
+        if (raise && preference) {
+          const patch = changesFor(preference, c.preferences);
+          check(patch, "INVALID_INPUT");
+          const saved = await update_user_preferences(
+            patch,
+            delegated,
+            deadline,
+          );
+          send("preferences", saved);
+          prefix = describe(saved, patch.changes) + " ";
+          const refreshed = await call("view_cart", {});
+          check(refreshed.version === expected + 1, "STALE_CART");
+          expected = refreshed.version;
+        }
+        const amount = once ? offer.total : undefined;
+        if (offer.edit) {
+          const updated = await call("add_to_cart", {
+            ...offer.edit,
+            idempotency_key: turn + ":retry",
+            expected_version: expected,
+            order_budget: amount,
+          });
+          expected = updated.version;
+        }
+        const review = await preview(
+          expected,
+          undefined,
+          undefined,
+          offer.edit ? undefined : amount,
+        );
+        if (once)
+          prefix =
+            "Allowed ₹" +
+            offer.total +
+            " for this order only. Your saved budget is still ₹" +
+            offer.budget +
+            ". ";
+        return review;
+      }
       if (route === "preferences" && preference) {
         check(c.preferences, "SERVICE_UNAVAILABLE");
+        if (answering)
+          check(question === c.preferences.version, "STALE_PROFILE");
+        if (preference.kind === "askBudget") {
+          if (c.preferences.budget === 100000)
+            return "You already have the maximum budget of ₹1,00,000.";
+          state.budgetQuestion = c.preferences.version;
+          return (
+            "Your saved budget is ₹" +
+            c.preferences.budget +
+            ". What higher amount should I save? Try “Raise budget to ₹" +
+            Math.min(100000, c.preferences.budget + 200) +
+            "”."
+          );
+        }
         if (preference.kind === "invalid")
           return "I couldn’t save that change. Try a supported city, listed allergen, diet, spice from 0 to 5, whole-rupee budget or chatbot tone.";
         const patch = changesFor(preference, c.preferences);
@@ -374,7 +504,8 @@ export async function chat(actor: Actor, raw: unknown) {
         if (answer) return answer;
       }
       const replacement = s.match(/^replace with (d\d{4})$/)?.[1];
-      const selection = replacement ?? s.match(/^add (d\d{4})$/)?.[1];
+      const card = s.match(/^add (?:(\d+) )?(d\d{4})$/);
+      const selection = replacement ?? card?.[2];
       const ordinal = s.match(
         /^(?:add |choose |take )?(?:the )?(first|second|third|1st|2nd|3rd)(?: one| option| dish)?[.!]*$/,
       )?.[1];
@@ -402,11 +533,26 @@ export async function chat(actor: Actor, raw: unknown) {
         version: state.choiceVersion,
         replace: state.replace,
       };
-      delete state.choices;
-      delete state.servings;
-      delete state.constraints;
-      delete state.choiceVersion;
-      delete state.replace;
+      let list;
+      if (route === "request") {
+        try {
+          list = itemList(s);
+        } catch {
+          return "Choose between 1 and 20 servings of each dish.";
+        }
+      }
+      if (
+        (!selected && !list) ||
+        saved.replace ||
+        saved.version !== c.version
+      ) {
+        delete state.choices;
+        delete state.servings;
+        delete state.constraints;
+        delete state.choiceVersion;
+        delete state.choiceTurn;
+        delete state.replace;
+      }
       if (s === "clear cart") {
         await call("add_to_cart", { ...write, action: "clear" });
         delete state.choices;
@@ -431,8 +577,6 @@ export async function chat(actor: Actor, raw: unknown) {
             constraints: hard,
             ...params,
           });
-          delete state.choices;
-          delete state.constraints;
           return updated.items.length ? updated.version : null;
         },
       });
@@ -470,9 +614,37 @@ export async function chat(actor: Actor, raw: unknown) {
         }
         return edit({
           dish_id: selected.dish_id,
-          quantity: followup ? quantity(s) : saved.quantity,
+          quantity: card?.[1]
+            ? Number(card[1])
+            : followup
+              ? quantity(s)
+              : saved.quantity,
           constraints: saved.constraints,
         });
+      }
+      if (route === "request") {
+        if (list) {
+          const restaurant = c.restaurant_id ?? focus?.restaurant;
+          // Preserve explicitly supplied menu restrictions on a typed batch as on a card.
+          if (state.choices && saved.constraints)
+            hard = combine(saved.constraints, hard);
+          const items = await resolveItems(
+            list,
+            restaurant,
+            state.choices ?? focus?.dishes,
+            (query) =>
+              call("search_restaurants", {
+                ...hard,
+                query,
+                restaurant,
+                price_check: true,
+                limit: 25,
+              }),
+          );
+          if (!items)
+            return "I couldn’t match every dish at one restaurant. Nothing was added. Choose the dishes from one menu or specify the exact names.";
+          return edit({ items });
+        }
       }
       if (
         route === "request" &&
@@ -556,6 +728,7 @@ export async function chat(actor: Actor, raw: unknown) {
         state.constraints = constraints;
         state.servings = servings;
         state.choiceVersion = c.version;
+        state.choiceTurn = turn;
         state.replace = replace;
         send("choices", {
           items,
@@ -594,7 +767,15 @@ export async function chat(actor: Actor, raw: unknown) {
         Object.fromEntries(Object.entries(f).filter(([k]) => k in rules.shape)),
       );
       if (c.restaurant_id && !f.restaurant) f.restaurant = c.restaurant_id;
-      const result = await call("search_restaurants", f);
+      const pricing =
+        route === "request" &&
+        !proposal.browse &&
+        !!f.query &&
+        /^(?:add|order)\b/.test(s);
+      const result = await call("search_restaurants", {
+        ...f,
+        price_check: pricing ? true : undefined,
+      });
       const choices = rankChoices(
         result.restaurants,
         proposal.preference,
@@ -603,6 +784,21 @@ export async function chat(actor: Actor, raw: unknown) {
       );
       if (!choices.length && vegan)
         return "I couldn’t find verified vegan dishes that match. Would you like to review your preferences?";
+      if (!choices.length && pricing) {
+        const quoted = rankChoices(
+          result.restaurants,
+          proposal.preference,
+          f.quantity ?? 1,
+          Math.min(f.max_total ?? 100000, c.constraints?.max_total ?? 100000) -
+            c.total,
+        )[0];
+        if (quoted)
+          return edit({
+            dish_id: quoted.dish_id,
+            quantity: f.quantity,
+            constraints: queryRules,
+          });
+      }
       if (!choices.length)
         return `I can’t find an eligible match${f.restaurant ? " at " + f.restaurant : " in your city"}${f.query ? " for " + f.query : ""} within ₹${Math.min(c.budget, f.max_total ?? c.budget)} and your restrictions.${(f.quantity ?? 1) > 5 ? " Totals over ₹2,000 need two approvals." : ""} Would you like another dish?`;
       const d =
@@ -686,13 +882,16 @@ export async function chat(actor: Actor, raw: unknown) {
             turn,
             approve,
             ref: x.preview_ref,
-            intent: preference
-              ? "preferences"
-              : /^(track|status)/.test(s)
-                ? "track"
-                : isAdvice(s)
-                  ? "advice"
-                  : "request",
+            intent:
+              once || raise
+                ? "request"
+                : preference
+                  ? "preferences"
+                  : /^(track|status)/.test(s)
+                    ? "track"
+                    : isAdvice(s)
+                      ? "advice"
+                      : "request",
           },
           processTurn,
           preview,
@@ -707,8 +906,18 @@ export async function chat(actor: Actor, raw: unknown) {
     } catch (e) {
       const code = e instanceof Failure ? e.code : "TOOL_FAILED";
       send("notice", { code });
-      message =
-        code === "CLEAR_CART_BEFORE_CHANGING_CITY"
+      const quote = state.offer as State["offer"];
+      if (state.choiceTurn && state.choiceVersion === version && state.choices)
+        send("menu_active", { turn: state.choiceTurn });
+      message = quote
+        ? (quote.edit ? "This would bring your cart to ₹" : "Your cart is ₹") +
+          quote.total +
+          ", above your ₹" +
+          quote.budget +
+          " saved budget. " +
+          (quote.edit ? "Your cart hasn’t changed. " : "") +
+          "Choose a budget option to review the order."
+        : code === "CLEAR_CART_BEFORE_CHANGING_CITY"
           ? "Clear your cart before changing your saved city. Your city hasn’t changed."
           : code === "STALE_PROFILE"
             ? "Your settings changed elsewhere. Please check the latest settings before trying again."
@@ -720,6 +929,7 @@ export async function chat(actor: Actor, raw: unknown) {
     } finally {
       await client.close().catch(() => {});
     }
+    message = prefix + message;
     const last = events.findLast(
       (e) => e.name === "tool_end" && "ok" in e.data && e.data.ok,
     );

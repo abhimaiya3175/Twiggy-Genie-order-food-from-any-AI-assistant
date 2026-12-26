@@ -12,7 +12,7 @@ const descriptions: Record<Tool, string> = {
     "Read eligible dishes for one restaurant. Check orderable before adding.",
   view_cart: "Read your cart, version, eligibility and INR total.",
   add_to_cart:
-    "Edit cart, invalidating approvals. Default add dish_id and quantity 1. Set absolute quantity, remove, clear or replace with replacement_dish_id. Persist constraints.",
+    "Edit cart, invalidating approvals. Add dish_id and quantity or an atomic items array of dish_id and quantity pairs. Set absolute quantity, remove, clear or replace with replacement_dish_id. Persist constraints.",
   preview_order:
     "Validate cart and issue five-minute confirmation. Display all items, total INR and ETA and ask for consent.",
   place_order:

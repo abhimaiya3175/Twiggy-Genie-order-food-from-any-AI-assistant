@@ -310,6 +310,76 @@ test("chat menu survives reload and cart checkout requires separate demo approva
   await expect(page.locator(".scroll article progress")).toBeVisible();
   await expect(tab).toContainText("0");
 });
+test("mobile menu keeps its place across increments and different dishes, then supports one-order and saved budgets", async ({
+  page,
+}) => {
+  await screen(page, 360);
+  await signup(page);
+  await send(page, "Set my budget to ₹800");
+  await send(page, "Show the menu for Sweet Corner 85");
+  const dishes = page.locator(".picks .dish");
+  const first = dishes.first(),
+    second = dishes.nth(1);
+  const add = (dish: typeof first) =>
+    dish.getByRole("button", { name: /Add to cart/ });
+  await first.getByRole("button", { name: /More servings/ }).click();
+  await expect(add(first)).toHaveAccessibleName(/2 ×/);
+  await geometry(page);
+  await add(first).click();
+  await expect(first).toContainText("In cart: 2");
+  await expect(add(second)).toBeEnabled();
+  await expect(first).toBeInViewport();
+  await add(second).click();
+  await expect(button(page, "Raise budget to ₹954")).toBeVisible();
+  await button(page, "Allow for this order only").click();
+  await expect(second).toContainText("In cart: 1");
+  await expect(page.locator(".profile-line")).toContainText("₹800 budget");
+  await expect(page.locator(".review:visible")).toContainText("₹954");
+  await page.reload();
+  await expect(add(second)).toBeEnabled();
+  await add(second).click();
+  await button(page, "Raise budget to ₹1,226").click();
+  await expect(second).toContainText("In cart: 2");
+  await expect(page.locator(".profile-line")).toContainText("₹1,226 budget");
+  await button(page, "Settings").click();
+  await expect(page.getByLabel("Budget")).toHaveValue("1226");
+  await geometry(page);
+});
+test("a named multi-item prompt edits both lines together and a lowered budget can be resolved at checkout", async ({
+  page,
+}) => {
+  await screen(page, 1440);
+  await signup(page);
+  await send(page, "Show the menu for Sweet Corner 85");
+  await send(page, "Add 2 Masala Dosa and 1 Medu Vada");
+  await expect(page.locator("aside .line")).toHaveCount(2);
+  await expect(page.locator("aside")).toContainText("2 × Masala Dosa");
+  await expect(page.locator("aside")).toContainText("1 × Medu Vada");
+  await send(page, "Set my default budget to ₹299");
+  await button(page, "View budget options in chat").click();
+  await button(page, "Allow for this order only").click();
+  await expect(page.locator("aside")).toContainText("this order only");
+  await expect(button(page, "Confirm order")).toBeEnabled();
+  await expect(page.locator(".profile-line")).toContainText("₹299 budget");
+  await geometry(page);
+});
+test("cart increments over budget open the same chat choices and retry only after consent", async ({
+  page,
+}) => {
+  await screen(page, 390);
+  await signup(page);
+  await send(page, "Set my budget to ₹299");
+  await send(page, "order D2114");
+  const cart = page.locator("nav button").filter({ hasText: "Cart" });
+  await cart.click();
+  await page.getByRole("button", { name: /Increase/ }).click();
+  await expect(button(page, "Raise budget to ₹544")).toBeVisible();
+  await expect(cart).toContainText("1");
+  await button(page, "Allow for this order only").click();
+  await expect(cart).toContainText("2");
+  await expect(page.locator(".profile-line")).toContainText("₹299 budget");
+  await expect(page.locator(".review:visible")).toContainText("₹544");
+});
 test("chat updates sync immediately with Settings and the same thread survives refresh", async ({
   page,
 }) => {

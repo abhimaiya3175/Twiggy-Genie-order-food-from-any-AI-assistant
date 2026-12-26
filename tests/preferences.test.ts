@@ -30,6 +30,10 @@ it("saves explicit defaults and combines exclusions without overwriting existing
     allergens: ["dairy", "peanut"],
   });
   expect(patch("set my default budget to ₹300")).toEqual({ budget: 300 });
+  expect(patch("increase my budget to ₹800")).toEqual({ budget: 800 });
+  expect(patch("raise budget to ₹1000")).toEqual({ budget: 1000 });
+  expect(patch("remove my budget limit")).toEqual({ budget: 100000 });
+  expect(preferenceIntent("make my budget higher")?.kind).toBe("askBudget");
   expect(patch("set my city to Bangalore")).toEqual({ city: "Bengaluru" });
   expect(patch("set my spice preference to mild")).toEqual({ spice_limit: 2 });
   expect(patch("Be concise")).toEqual({ tone: "concise" });
