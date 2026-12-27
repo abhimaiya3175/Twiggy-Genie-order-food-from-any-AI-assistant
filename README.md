@@ -59,9 +59,11 @@ The existing MCP tools `preview_order` and `place_order` also accept the optiona
 
 ### Suggestions for right now
 
-Choose **Suggest for right now** or ask “What should I eat right now?”. Genie uses IST breakfast from 05:00, lunch from 11:00, evening snacks from 16:00, dinner from 19:00 and late-night bites from 23:00. It sends city-centre coordinates to [Open-Meteo](https://open-meteo.com/en/docs) and caches validated current conditions in Redis for 15 minutes. The forecast request times out after 1.5 seconds. Without weather, the time slot still guides recommendations.
+Choose **Suggest for right now** or ask “What should I eat right now?”. Genie uses IST breakfast from 05:00, lunch from 11:00, evening snacks from 16:00, dinner from 19:00 and late-night bites from 23:00.
 
-Rain and temperatures at or below 20°C favor warming food. Temperatures at or above 30°C favor refreshing dishes. Quick options rank higher late at night. These preferences only reorder eligible results. The starter never adds anything to the cart.
+Genie checks Redis for the saved city's weather first. On a cache miss, the agent sends city-centre coordinates to [OpenWeather](https://openweathermap.org/api/current) if `OPENWEATHER_API_KEY` is set. [Open-Meteo](https://open-meteo.com/en/docs) handles requests when the key is absent or OpenWeather fails. Each provider has a 1.5-second timeout. Redis stores validated conditions for 15 minutes. If neither provider returns usable data, Genie uses the IST slot alone.
+
+When weather is available, the reply shows the measured temperature and source. Ranking uses the feels-like temperature when available. Rain or temperatures at or below 20°C favor warming dishes. In dry weather at or above 30°C, refreshing options rank higher. Quick bites get a boost late at night. Genie only reorders dishes that meet the user's diet, allergen and budget limits. The starter never adds anything to the cart.
 
 ### Voice and Hinglish
 

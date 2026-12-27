@@ -41,13 +41,78 @@ export function mealNow(now = new Date()) {
     match: /roll|sandwich|dosa|idli|samosa|vada/i,
   };
 }
-const weather = z.object({
-  temperature_2m: z.number().min(-60).max(65),
-  rain: z.number().nonnegative(),
+const temperature = z.number().min(-60).max(65);
+const precipitation = z.number().nonnegative();
+const reading = z.object({ temperature_2m: temperature, rain: precipitation });
+const meteo = reading.extend({
   weather_code: z.int().min(0).max(99),
   is_day: z.union([z.literal(0), z.literal(1)]),
 });
+const openWeather = reading.extend({
+  feels_like: temperature,
+  rainy: z.boolean(),
+});
+// Keep existing Open-Meteo cache entries valid. Never send provider prose to the model.
+const weather = z.union([meteo, openWeather]);
 type Conditions = z.infer<typeof weather>;
+const openWeatherResponse = z
+  .object({
+    main: z.object({ temp: temperature, feels_like: temperature }),
+    weather: z
+      .array(
+        z.object({
+          main: z.string().trim().min(1).max(40),
+          description: z.string().trim().min(1).max(100),
+        }),
+      )
+      .min(1),
+    rain: z.object({ "1h": precipitation.optional() }).optional(),
+  })
+  .transform(({ main, weather: [sky], rain }) => ({
+    temperature_2m: main.temp,
+    feels_like: main.feels_like,
+    rain: rain?.["1h"] ?? 0,
+    rainy:
+      (rain?.["1h"] ?? 0) > 0 ||
+      /\b(rain|drizzle|thunderstorm|showers?)\b/i.test(
+        sky.main + " " + sky.description,
+      ),
+  }));
+const meteoResponse = z
+  .object({ current: meteo })
+  .transform(({ current }) => current);
+
+async function requestWeather(url: URL, schema: z.ZodType<Conditions>) {
+  try {
+    const res = await fetch(url, {
+      redirect: "error",
+      signal: AbortSignal.timeout(1500),
+    });
+    if (res.ok) return schema.parse(await res.json());
+  } catch {
+    // A failed or malformed response falls through. The URL may contain a key.
+  }
+}
+
+async function liveWeather(city: City) {
+  const [latitude, longitude] = centres[city];
+  const apiKey = process.env.OPENWEATHER_API_KEY?.trim();
+  if (apiKey) {
+    const url = new URL("https://api.openweathermap.org/data/2.5/weather");
+    url.searchParams.set("lat", String(latitude));
+    url.searchParams.set("lon", String(longitude));
+    url.searchParams.set("units", "metric");
+    url.searchParams.set("appid", apiKey);
+    const data = await requestWeather(url, openWeatherResponse);
+    if (data) return data;
+  }
+  const url = new URL("https://api.open-meteo.com/v1/forecast");
+  url.searchParams.set("latitude", String(latitude));
+  url.searchParams.set("longitude", String(longitude));
+  url.searchParams.set("current", "temperature_2m,rain,weather_code,is_day");
+  return requestWeather(url, meteoResponse);
+}
+
 async function current(city: City): Promise<Conditions | undefined> {
   const key =
     "twiggy:weather:v1:" + (process.env.APP_ENV ?? "local") + ":" + city;
@@ -58,43 +123,34 @@ async function current(city: City): Promise<Conditions | undefined> {
   } catch {
     /* Ignore missing or malformed cache entries. */
   }
-  try {
-    const [latitude, longitude] = centres[city];
-    const url = new URL("https://api.open-meteo.com/v1/forecast");
-    url.searchParams.set("latitude", String(latitude));
-    url.searchParams.set("longitude", String(longitude));
-    url.searchParams.set("current", "temperature_2m,rain,weather_code,is_day");
-    const res = await fetch(url, {
-      redirect: "error",
-      signal: AbortSignal.timeout(1500),
-    });
-    if (!res.ok) return;
-    const data = weather.parse((await res.json()).current);
+  const data = await liveWeather(city);
+  if (data)
     await redis?.set(key, JSON.stringify(data), "EX", 900).catch(() => {});
-    return data;
-  } catch {
-    return;
-  }
+  return data;
 }
 export const wantsContext = (s: string) =>
   /\b(?:right now|weather|what should i (?:eat|try|have)|suggest (?:me )?a meal|abhi kya)\b|^suggest (?:me )?something[?!.]*$/.test(
     s,
   );
+function isRainy(conditions: Conditions) {
+  if (conditions.rain > 0) return true;
+  if ("rainy" in conditions) return conditions.rainy;
+  const code = conditions.weather_code;
+  return (code >= 51 && code <= 67) || (code >= 80 && code <= 82) || code >= 95;
+}
 export async function localContext(city: City, now = new Date()) {
   const meal = mealNow(now);
   const conditions = await current(city);
-  const code = conditions?.weather_code ?? 0;
-  const rainy =
-    conditions &&
-    (conditions.rain > 0 ||
-      (code >= 51 && code <= 67) ||
-      (code >= 80 && code <= 82) ||
-      code >= 95);
+  const fromOpenWeather = conditions && "feels_like" in conditions;
+  const apparent = fromOpenWeather
+    ? conditions.feels_like
+    : conditions?.temperature_2m;
+  const rainy = conditions && isRainy(conditions);
   const feeling = rainy
     ? "rainy"
-    : conditions && conditions.temperature_2m <= 20
+    : apparent !== undefined && apparent <= 20
       ? "cool"
-      : conditions && conditions.temperature_2m >= 30
+      : apparent !== undefined && apparent >= 30
         ? "hot"
         : undefined;
   const preference =
@@ -114,7 +170,7 @@ export async function localContext(city: City, now = new Date()) {
         Math.round(conditions.temperature_2m) +
         "°C" +
         (rainy ? " and rainy" : "") +
-        " (Open-Meteo)"
+        (fromOpenWeather ? " (OpenWeather)" : " (Open-Meteo)")
       : " · IST");
   return {
     meal,

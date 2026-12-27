@@ -330,9 +330,16 @@ test("right now starter uses the city forecast and falls back to IST when unavai
   await button(page, "Suggest for right now").click();
   const answer = page.locator(".answer").last();
   await expect(answer).toContainText("ideas for Bengaluru");
-  if (process.env.TWIGGY_WEATHER_FIXTURE)
-    await expect(answer).toContainText("19°C and rainy");
   await expect(answer.locator(".dish").first()).toBeVisible();
+  if (process.env.TWIGGY_WEATHER_FIXTURE) {
+    await expect(answer).toContainText("19°C and rainy (OpenWeather)");
+    await button(page, "Settings").click();
+    await page.locator('select[name="city"]').selectOption("Delhi");
+    await button(page, "Save preferences").click();
+    await send(page, "Suggest something for this weather");
+    await expect(answer).toContainText("Delhi · 33°C (Open-Meteo)");
+    await expect(answer.locator(".dish").first()).toBeVisible();
+  }
   await button(page, "Settings").click();
   await page.locator('select[name="city"]').selectOption("Mumbai");
   await button(page, "Save preferences").click();

@@ -79,7 +79,7 @@ Both reports predate the reviewed revision. Cases 5, 6, 15, 20, 29 and 34 have [
 
 ## Bonus features
 
-- [x] **Contextual suggestions** · [Rank eligible picks](apps/agent/context.ts) using five IST slots and city-level Open-Meteo conditions. [Test caching and timeout fallback](tests/context.test.ts).
+- [x] **Contextual suggestions** · [Rank eligible picks](apps/agent/context.ts) using five IST slots and city weather. [Test the 15-minute cache, optional OpenWeather, Open-Meteo fallback and time-only suggestions](tests/context.test.ts).
 - [x] **Hinglish** · [Test natural replies](tests/discovery.test.ts) for discovery, menu browsing, cart edits, budget questions, overrides, checkout and tracking.
 - [x] **Voice ordering** · [Record and review voice drafts](tests/redesign.spec.ts), keep checkout approvals explicit and optionally speak new replies. [Test Gemini request formatting, limits and errors](tests/voice.test.ts).
 - [ ] **Live voice check** · Test WebM and MP4 with real microphones and the deployed Gemini model. Check transcribed names, quantities, ₹ amounts and allergen exclusions before sending.

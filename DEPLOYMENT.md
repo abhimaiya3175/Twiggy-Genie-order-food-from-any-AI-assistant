@@ -17,7 +17,7 @@ The configuration files apply to connected projects. Create resources and select
 
 ## Neon
 
-For an existing installation, apply [migration 003](migrations/003.sql) using the migration command below before rolling out the new services. Reapply [ops/grants.sql](ops/grants.sql) as the database owner for role-based logins. This adds group sessions and participant items, separates personal and group approvals, and lets the existing cleanup job remove expired sessions. A catalogue reseed is unnecessary for this upgrade. Deploy core, gateway, agent and web from the same revision. The agent uses the existing Redis connection and outbound HTTPS to `api.open-meteo.com`. No new API key or Railway service is required.
+For an existing installation, apply [migration 003](migrations/003.sql) using the migration command below before rolling out the new services. Reapply [ops/grants.sql](ops/grants.sql) as the database owner for role-based logins. This adds group sessions and participant items, separates personal and group approvals, and lets the existing cleanup job remove expired sessions. A catalogue reseed is unnecessary for this upgrade. Deploy core, gateway, agent and web from the same revision.
 
 1. From the repo root install dependencies and log in with the Neon CLI. Link the intended project using `neon init -y --agent codex --org-id <org> --project-id <project>`. Use `neon checkout twiggy-preview --create` once, then `neon checkout twiggy-preview` to reconnect. Verify the active branch in Neon. New branches expire after seven days by default in neon.ts. Extend or replace a preview deliberately before expiry. Keep production on a persistent branch.
 2. Run the following commands from the repository root with Node 24 on the trusted migration host. They explicitly load the CLI-managed .env. Ensure no stale database settings are exported in the shell. Use the unpooled owner connection for migrations and seeding, with TLS certificate verification. DIRECT_DATABASE_URL takes precedence over DATABASE_URL_UNPOOLED, then DATABASE_URL. Use a new empty database for a fresh installation. The migration moves the v1 public tables into schemas and retains compatibility views. Back up before upgrading. Avoid running legacy writers through the views.
@@ -79,7 +79,7 @@ The following table lists individual roles. Core uses the union of identity, cat
 | catalogue | REDIS_URL, EMBEDDING_MODEL=twiggy-subword-v1 and EMBEDDING_DIMENSIONS=256 |
 | cart | Database and common settings |
 | order | CART_URL |
-| agent | GATEWAY_URL, REDIS_URL, RATE_HASH_SECRET, GOOGLE_GENERATIVE_AI_API_KEY, GENIE_MODEL, MODEL_PRICING_JSON, DAILY_MODEL_BUDGET_USD and DAILY_MODEL_CALL_LIMIT |
+| agent | GATEWAY_URL, REDIS_URL, RATE_HASH_SECRET, GOOGLE_GENERATIVE_AI_API_KEY, GENIE_MODEL, MODEL_PRICING_JSON, DAILY_MODEL_BUDGET_USD, DAILY_MODEL_CALL_LIMIT and optional OPENWEATHER_API_KEY |
 | worker | CART_URL, RABBITMQ_URL and RABBITMQ_CA_PEM |
 
 Run `pnpm check:env` with one service's exported variables, including `SERVICE` and `APP_ENV`. Each service also validates configuration at startup. Deploy the private dependencies before the gateway. Its health check calls the other five HTTP services.
@@ -94,6 +94,8 @@ Run `pnpm check:env` with one service's exported variables, including `SERVICE` 
 ### Upstash and Google AI Studio
 
 Copy the [Upstash Redis TCP connection](https://upstash.com/docs/redis/howto/connect-client) into `REDIS_URL` on core, gateway and agent. In a split deployment, identity and catalogue need this setting in place of core. Use `rediss://default:<encoded-password>@<host>:<port>`. The REST endpoint and REST token are incompatible with the Redis client.
+
+For optional [OpenWeather](https://openweathermap.org/api/current) support, add `OPENWEATHER_API_KEY` only to Railway's `@twiggy/agent` service and redeploy that service. Keep the key out of Vercel. The agent needs outbound HTTPS to `api.openweathermap.org` when enabled and `api.open-meteo.com` for keyless forecasts and fallback. Both providers share the existing 15-minute Redis cache by city. A previous reading can appear until it expires. Weather requires no new service or database migration.
 
 Put the Google AI Studio key on the agent only. Use [Gemini 3.5 Flash-Lite](https://ai.google.dev/gemini-api/docs/models/gemini-3.5-flash-lite) and the matching JSON rate card in the template. In a dashboard value field paste just the JSON object without the shell quotes. The estimates use [standard pricing](https://ai.google.dev/gemini-api/docs/pricing) in USD per million tokens. Set a positive daily dollar budget and call limit. Update the rates when the model or pricing changes.
 
