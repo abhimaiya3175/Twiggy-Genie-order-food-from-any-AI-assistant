@@ -12,6 +12,13 @@ import {
 import { pool, tx, check, origin, rate, Failure } from "../../lib/db";
 import { distance, exclusions } from "../../lib/policy";
 import { bounded, trusted } from "../../lib/http";
+import {
+  checkLocationRoute,
+  localGeo,
+  requestLocation,
+  requireService,
+  serviceAvailable,
+} from "../../packages/domain/location";
 
 export const maxDuration = 60;
 const credentials = z.strictObject({
@@ -41,6 +48,8 @@ export async function handle(
   const ok = (data: unknown, status = 200, headers = {}) =>
     Response.json({ data, request_id }, { status, headers });
   trusted(req);
+  checkLocationRoute(req);
+  const location = requestLocation(req.headers);
   if (route === "GET cron/cleanup") {
     check(
       process.env.CRON_SECRET &&
@@ -90,7 +99,7 @@ export async function handle(
     await rate(path + (context.getStore()?.ip || "local"), evaluate ? 120 : 15);
     if (evaluate)
       check(process.env.EVAL_TOKEN_ENABLED !== "false", "DISABLED", 403);
-    let p: Profile | undefined,
+    let p: Profile,
       email: string | undefined,
       hash: string | undefined,
       id: string;
@@ -105,9 +114,31 @@ export async function handle(
         remember_usual: false,
       });
     } else if (path === "auth/signup") {
-      const x = credentials.extend({ profile }).parse(body);
+      const x = credentials
+        .extend({
+          profile: profile.partial({
+            city: true,
+            lat: true,
+            lng: true,
+            address: true,
+          }),
+        })
+        .parse(body);
       email = x.email;
-      p = validate(x.profile);
+      const city =
+        location?.city ??
+        (!location && localGeo() ? x.profile.city : undefined) ??
+        "Bengaluru";
+      const [lat, lng] = centres[city];
+      p = validate(
+        profile.parse({
+          ...x.profile,
+          address: x.profile.address ?? "Demo delivery, " + city,
+          city,
+          lat: !location && localGeo() ? (x.profile.lat ?? lat) : lat,
+          lng: !location && localGeo() ? (x.profile.lng ?? lng) : lng,
+        }),
+      );
       hash = await password(x.password);
     } else {
       const x = credentials.parse(body);
@@ -129,10 +160,18 @@ export async function handle(
         check(created.rowCount, "EMAIL_TAKEN");
         id = created.rows[0].id;
       }
-      const { token } = await mint(db, id, evaluate ? "eval" : "session");
+      const service_available = serviceAvailable(req.headers, p);
+      const { token } = await mint(
+        db,
+        id,
+        evaluate ? "eval" : "session",
+        undefined,
+        undefined,
+        service_available,
+      );
       return evaluate
         ? Response.json({ token })
-        : ok({ user_id: id, profile: p }, hash ? 201 : 200, {
+        : ok({ user_id: id, profile: p, service_available }, hash ? 201 : 200, {
             "Set-Cookie": cookie(token),
           });
     });
@@ -145,6 +184,8 @@ export async function handle(
       )),
     uid = a.uid,
     session = a.kind === "session";
+  if (route !== "GET profile" && route !== "POST auth/logout")
+    requireService(a.service_available);
   if (session && method !== "GET")
     check(req.headers.get("origin") === origin(), "ORIGIN", 403);
 
@@ -224,6 +265,12 @@ export async function handle(
           };
         }
         const { expected_version, ...rest } = patch;
+        if (location || !localGeo())
+          check(
+            !("lat" in rest || "lng" in rest || "city" in rest),
+            "AUTOMATIC_LOCATION",
+            403,
+          );
         check(expected_version === u.version, "STALE_PROFILE");
         check(Object.keys(rest).length, "EMPTY_PATCH", 422);
         const updated = validate(profile.parse({ ...u.profile, ...rest }));
@@ -260,7 +307,12 @@ export async function handle(
           version: u.version,
         });
       }
-      return ok({ ...u.profile, version: u.version, location_source: "pin" });
+      return ok({
+        ...u.profile,
+        version: u.version,
+        service_available: a.service_available,
+        location_source: location || !localGeo() ? "automatic" : "pin",
+      });
     });
   throw new Failure("NOT_FOUND", 404);
 }

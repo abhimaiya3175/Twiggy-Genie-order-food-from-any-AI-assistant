@@ -3,6 +3,7 @@ import { useEffect, useState, useRef, useCallback } from "react";
 import {
   LogOut,
   MapPin,
+  MapPinOff,
   Sparkles,
   Compass,
   ReceiptText,
@@ -18,6 +19,7 @@ import {
   Brand,
   Dialog,
   Problem,
+  locationError,
   api,
   problem,
   explain,
@@ -112,8 +114,15 @@ function Watch({
   return null;
 }
 
-export default function Workspace({ hasSession }: { hasSession: boolean }) {
+export default function Workspace({
+  hasSession,
+  automaticLocation,
+}: {
+  hasSession: boolean;
+  automaticLocation: boolean;
+}) {
   const [checked, setChecked] = useState(!hasSession),
+    [outside, setOutside] = useState(false),
     [account, setAccount] = useState<Account>(),
     [cart, setCart] = useState<Cart>(),
     [orders, setOrders] = useState<Order[]>([]);
@@ -188,6 +197,11 @@ export default function Workspace({ hasSession }: { hasSession: boolean }) {
   }, []);
   async function boot(signal?: AbortSignal) {
     const profile = await api<Account>("profile", undefined, "GET", signal);
+    if (signal?.aborted) return;
+    if (!profile.service_available) {
+      setOutside(true);
+      return;
+    }
     const [c, o] = await Promise.all([api<Cart>("cart"), recent()]);
     if (signal?.aborted) return;
     const id = thread(c.cart_id);
@@ -217,6 +231,7 @@ export default function Workspace({ hasSession }: { hasSession: boolean }) {
         if (signal?.aborted) return;
         if (e instanceof Problem && e.code === "NOT_FOUND")
           thread(c.cart_id, null);
+        else if (e instanceof Problem && e.code === locationError) return;
         else setError("Couldn’t restore Genie’s replies. Reload to try again.");
       }
     }
@@ -230,6 +245,15 @@ export default function Workspace({ hasSession }: { hasSession: boolean }) {
     }
   }
   useEffect(() => {
+    function lockLocation() {
+      setOutside(true);
+      setPreview(undefined);
+      setError("");
+    }
+    window.addEventListener(locationError, lockLocation);
+    return () => window.removeEventListener(locationError, lockLocation);
+  }, []);
+  useEffect(() => {
     if (!hasSession) return;
     const ctrl = new AbortController();
     void Promise.resolve()
@@ -237,7 +261,8 @@ export default function Workspace({ hasSession }: { hasSession: boolean }) {
       .catch((e) => {
         if (
           !ctrl.signal.aborted &&
-          (!(e instanceof Problem) || e.code !== "UNAUTHORIZED")
+          (!(e instanceof Problem) ||
+            !["UNAUTHORIZED", locationError].includes(e.code))
         )
           setError(problem(e));
       })
@@ -258,7 +283,7 @@ export default function Workspace({ hasSession }: { hasSession: boolean }) {
     return () => clearTimeout(timer);
   }, [preview]);
   useEffect(() => {
-    if (!cartId) return;
+    if (!cartId || outside) return;
     const bus =
       typeof BroadcastChannel !== "undefined"
         ? new BroadcastChannel("twiggy-cart")
@@ -277,6 +302,10 @@ export default function Workspace({ hasSession }: { hasSession: boolean }) {
             recent(),
           ]);
           if (closed || locked.current) return;
+          if (!profile.service_available) {
+            setOutside(true);
+            return;
+          }
           invalidate();
           setCart(c);
           setAccount(profile);
@@ -300,7 +329,7 @@ export default function Workspace({ hasSession }: { hasSession: boolean }) {
       window.removeEventListener("focus", focus);
       window.removeEventListener("online", focus);
     };
-  }, [cartId, version]);
+  }, [cartId, version, outside]);
   async function run(task: () => Promise<void>) {
     if (locked.current) return;
     locked.current = true;
@@ -309,8 +338,9 @@ export default function Workspace({ hasSession }: { hasSession: boolean }) {
     try {
       await task();
     } catch (e) {
+      if (e instanceof Problem && e.code === locationError) return;
       setError(problem(e));
-      if (cartId) {
+      if (cartId && !outside) {
         invalidate();
         await Promise.allSettled([
           api<Cart>("cart").then((c) => {
@@ -330,11 +360,9 @@ export default function Workspace({ hasSession }: { hasSession: boolean }) {
     const f = Object.fromEntries(data);
     void run(async () => {
       const profile = {
-        city: f.city,
+        ...(f.city ? { city: f.city, lat: +f.lat, lng: +f.lng } : {}),
         diet: f.diet,
         budget: +f.budget,
-        lat: +f.lat,
-        lng: +f.lng,
         address: f.address,
         allergens: data.getAll("allergens"),
         remember_usual: !!f.remember_usual,
@@ -354,11 +382,18 @@ export default function Workspace({ hasSession }: { hasSession: boolean }) {
         setCart(await api<Cart>("cart"));
         open("Genie chat");
       } else {
-        await api(login ? "auth/login" : "auth/signup", {
-          email: f.email,
-          password: f.password,
-          ...(login ? {} : { profile }),
-        });
+        const auth = await api<{ service_available: boolean }>(
+          login ? "auth/login" : "auth/signup",
+          {
+            email: f.email,
+            password: f.password,
+            ...(login ? {} : { profile }),
+          },
+        );
+        if (!auth.service_available) {
+          setOutside(true);
+          return;
+        }
         await boot();
       }
     });
@@ -513,6 +548,44 @@ export default function Workspace({ hasSession }: { hasSession: boolean }) {
       quantity: n || undefined,
     });
   };
+  const signOut = () =>
+    void run(async () => {
+      setLogout(false);
+      await api("auth/logout", {});
+      share("");
+      if (cartId) thread(cartId, null);
+      channel.current?.postMessage("logout");
+      location.reload();
+    });
+  if (outside || account?.service_available === false)
+    return (
+      <main className="location-gate">
+        <header>
+          <Brand />
+          <button className="quiet" disabled={busy} onClick={signOut}>
+            <LogOut /> Log out
+          </button>
+        </header>
+        <div className="location-body">
+          <section aria-labelledby="location-title">
+            <span className="location-icon">
+              <MapPinOff />
+            </span>
+            <h1 id="location-title">
+              Service is not available in your location
+            </h1>
+            <p>
+              Twiggy Genie is currently available only in Bengaluru, Mumbai,
+              Delhi, Hyderabad, Chennai, and Pune.
+            </p>
+            {error && <p role="alert">{error}</p>}
+            <button className="primary" disabled={busy} onClick={signOut}>
+              Log out
+            </button>
+          </section>
+        </div>
+      </main>
+    );
   if (!checked)
     return (
       <main className="loading">
@@ -522,6 +595,7 @@ export default function Workspace({ hasSession }: { hasSession: boolean }) {
   if (!account || !cart)
     return (
       <Welcome
+        automaticLocation={automaticLocation}
         busy={busy}
         save={save}
         error={error}
@@ -548,15 +622,6 @@ export default function Workspace({ hasSession }: { hasSession: boolean }) {
         ]);
         channel.current?.postMessage("refresh");
       }
-    });
-  const signOut = () =>
-    void run(async () => {
-      setLogout(false);
-      await api("auth/logout", {});
-      share("");
-      thread(cart.cart_id, null);
-      channel.current?.postMessage("logout");
-      location.reload();
     });
   const actions = { cancel: setCancel, busy };
   const split = view === "Genie chat" || view === "Explore";

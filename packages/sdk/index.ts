@@ -5,7 +5,9 @@ import { context, trace } from "../observability";
 import { Failure, check } from "../../lib/db";
 import type { Actor } from "../../lib/auth";
 import { inputs, outputs, type Tool } from "../contracts";
+import { geoHeaders, testHeader } from "./geo-proof";
 const actor = z.object({
+  service_available: z.boolean(),
   uid: z.uuid(),
   id: z.uuid(),
   kind: z.enum(["personal", "session", "delegate", "eval"]),
@@ -107,6 +109,8 @@ export async function execute(a: Actor, tool: Tool, args: unknown) {
 export function requestHeaders(req: Request, credentials: boolean) {
   const headers: Record<string, string> = {};
   for (const name of [
+    ...geoHeaders,
+    testHeader,
     "content-type",
     "origin",
     "last-event-id",

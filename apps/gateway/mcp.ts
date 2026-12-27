@@ -4,6 +4,7 @@ import { inputs, outputs, type Tool } from "../../lib/schema";
 import { execute, authenticate } from "../../packages/sdk";
 import { Failure, rate } from "../../lib/db";
 import { bounded, fail, trusted } from "../../lib/http";
+import { requireService } from "../../packages/domain/location";
 export const maxDuration = 20;
 const descriptions: Record<Tool, string> = {
   search_restaurants:
@@ -85,6 +86,7 @@ async function route(req: Request) {
       return new Response(null, { status: 204, headers });
     }
     const a = await authenticate(req, true);
+    requireService(a.service_available);
     if (req.method !== "POST")
       return new Response(null, {
         status: 405,

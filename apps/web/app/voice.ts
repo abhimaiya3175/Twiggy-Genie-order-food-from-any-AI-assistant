@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { Turn } from "./common";
+import { locationError, type Turn } from "./common";
 
 const subscribe = () => () => {};
 const supported = () =>
@@ -161,6 +161,10 @@ export function useVoice(
           });
           const data = await res.json();
           if (signal.aborted) return;
+          if (data.code === locationError) {
+            window.dispatchEvent(new Event(locationError));
+            return;
+          }
           if (
             res.ok &&
             typeof data.transcript === "string" &&

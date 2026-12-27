@@ -33,6 +33,11 @@ import { fail, voiceBodyLimit } from "../lib/http";
 import { cache } from "../packages/database/cache";
 import { api } from "./gateway/api";
 import { route } from "./gateway/mcp";
+import { trustProxyLocation } from "./gateway/location";
+import {
+  checkLocationRoute,
+  requireService,
+} from "../packages/domain/location";
 import { handle as identity } from "./identity/api";
 import { authenticate } from "./identity/auth";
 import { handle as agent } from "./agent/api";
@@ -65,6 +70,7 @@ async function ready(role: Role) {
   return Response.json({ ready: true });
 }
 async function dispatch(role: Role, p: Packet, signal: AbortSignal) {
+  if (p.actor) requireService(p.actor.service_available);
   if (p.action === "tool" && p.tool && p.actor) {
     check(
       owner(p.tool) === role ||
@@ -111,11 +117,7 @@ async function serve(role: Role, port: number, address: string) {
       const requestId = crypto.randomUUID();
       let response: Response;
       try {
-        if (
-          req.method === "GET" &&
-          (req.url === "/ready" ||
-            (role === "gateway" && req.url === "/api/health"))
-        ) {
+        if (req.method === "GET" && req.url === "/ready") {
           response = await ready(role).catch(() =>
             Response.json({ ready: false }, { status: 503 }),
           );
@@ -128,15 +130,21 @@ async function serve(role: Role, port: number, address: string) {
           const headers = new Headers();
           for (const [k, v] of Object.entries(req.headers))
             if (typeof v === "string") headers.set(k, v);
+          trustProxyLocation(headers);
           const request = new Request("http://gateway" + req.url, {
             method: req.method,
             headers,
             signal: abort.signal,
             body,
           });
-          response = await context.run({ trace: requestId, ip: req.ip }, () =>
-            req.url === "/mcp" ? route(request) : api(request),
-          );
+          response = await context.run({ trace: requestId, ip: req.ip }, () => {
+            checkLocationRoute(request);
+            if (req.method === "GET" && req.url === "/api/health")
+              return ready(role).catch(() =>
+                Response.json({ ready: false }, { status: 503 }),
+              );
+            return req.url === "/mcp" ? route(request) : api(request);
+          });
         } else {
           check(
             req.url === "/rpc" && req.method === "POST" && body,

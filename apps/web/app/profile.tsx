@@ -101,9 +101,18 @@ function SpiceLimit({ initial }: { initial: number }) {
     </div>
   );
 }
-function Fields({ profile: p, busy }: { profile?: Account; busy?: boolean }) {
+function Fields({
+  profile: p,
+  busy,
+  automaticLocation,
+}: {
+  profile?: Account;
+  busy?: boolean;
+  automaticLocation?: boolean;
+}) {
   const [city, setCity] = useState(p?.city ?? "Bengaluru");
   const [lat, lng] = centres[city];
+  const editablePin = p?.location_source === "pin";
   const [dietValue, setDietValue] = useState(p?.diet ?? "veg");
   const citySelect = (
     <label>
@@ -215,8 +224,8 @@ function Fields({ profile: p, busy }: { profile?: Account; busy?: boolean }) {
   );
   const location = (
     <>
-      <div className="address">
-        {citySelect}
+      <div className={editablePin ? "address" : undefined}>
+        {editablePin && citySelect}
         <label>
           Delivery address
           <input
@@ -230,39 +239,41 @@ function Fields({ profile: p, busy }: { profile?: Account; busy?: boolean }) {
           />
         </label>
       </div>
-      <details className="pin">
-        <summary>
-          <MapPin /> Delivery pin{" "}
-          <span>· {city === p?.city ? "Saved location" : "City centre"}</span>
-          <ChevronDown />
-        </summary>
-        <div className="pair" key={city}>
-          <label>
-            Latitude
-            <input
-              type="number"
-              step="any"
-              name="lat"
-              required
-              defaultValue={p?.city === city ? p.lat : lat}
-            />
-          </label>
-          <label>
-            Longitude
-            <input
-              type="number"
-              step="any"
-              name="lng"
-              required
-              defaultValue={p?.city === city ? p.lng : lng}
-            />
-          </label>
-        </div>
-        <small>
-          Stay within 50 km of the city centre. Your pin determines delivery
-          time.
-        </small>
-      </details>
+      {editablePin && (
+        <details className="pin">
+          <summary>
+            <MapPin /> Delivery pin{" "}
+            <span>· {city === p?.city ? "Saved location" : "City centre"}</span>
+            <ChevronDown />
+          </summary>
+          <div className="pair" key={city}>
+            <label>
+              Latitude
+              <input
+                type="number"
+                step="any"
+                name="lat"
+                required
+                defaultValue={p?.city === city ? p.lat : lat}
+              />
+            </label>
+            <label>
+              Longitude
+              <input
+                type="number"
+                step="any"
+                name="lng"
+                required
+                defaultValue={p?.city === city ? p.lng : lng}
+              />
+            </label>
+          </div>
+          <small>
+            Stay within 50 km of the city centre. Your pin determines delivery
+            time.
+          </small>
+        </details>
+      )}
     </>
   );
   return p ? (
@@ -280,14 +291,14 @@ function Fields({ profile: p, busy }: { profile?: Account; busy?: boolean }) {
       <section className="box stack">
         <h2>
           <MapPin />
-          Location &amp; delivery pin
+          {editablePin ? "Location & delivery pin" : "Delivery address"}
         </h2>
         {location}
       </section>
     </>
   ) : (
     <>
-      {location}
+      {!automaticLocation && location}
       {food}
     </>
   );
@@ -464,11 +475,13 @@ function AccessTokens() {
 }
 type Save = (data: FormData, login: boolean) => void;
 export function Welcome({
+  automaticLocation,
   busy,
   error,
   save,
   reset,
 }: {
+  automaticLocation: boolean;
   busy: boolean;
   error: string;
   save: Save;
@@ -524,7 +537,7 @@ export function Welcome({
             />
           </label>
           <Password login={login} />
-          {!login && <Fields />}
+          {!login && <Fields automaticLocation={automaticLocation} />}
           {error && <p role="alert">{error}</p>}
           <button className="primary large" disabled={busy}>
             {busy ? (

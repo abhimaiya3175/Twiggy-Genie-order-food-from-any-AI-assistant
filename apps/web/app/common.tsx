@@ -1,6 +1,11 @@
 import { useEffect, useRef } from "react";
 import type { Profile, Result, Tool, Dish } from "../../../packages/contracts";
-export type Account = Profile & { version: number };
+export type Account = Profile & {
+  version: number;
+  service_available: boolean;
+  location_source: "automatic" | "pin";
+};
+export const locationError = "SERVICE_UNAVAILABLE_IN_LOCATION";
 export type Cart = Result<"view_cart">;
 export type Order = Result<"track_order">;
 export type Preview = Omit<Result<"preview_order">, "confirmation_id"> & {
@@ -87,6 +92,8 @@ export function Brand() {
   );
 }
 const reasons: Record<string, string> = {
+  [locationError]: "Service is not available in your location.",
+  AUTOMATIC_LOCATION: "Your location is detected automatically.",
   INVALID_INVITE: "This invite isn’t valid. Ask the host for the full link.",
   INVITE_EXPIRED: "This group invite expired. Ask the host for a new link.",
   OWN_ITEMS_ONLY: "You can only change your own dishes.",
@@ -137,6 +144,8 @@ export const explain = (code: string) =>
 export class Problem extends Error {
   constructor(public code: string) {
     super(explain(code));
+    if (code === locationError && typeof window !== "undefined")
+      window.dispatchEvent(new Event(locationError));
   }
 }
 export const problem = (e: unknown) =>

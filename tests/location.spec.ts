@@ -1,0 +1,93 @@
+import "./guard";
+import { expect, test } from "@playwright/test";
+
+test("an out-of-area session can only read the service notice or log out", async ({
+  page,
+}) => {
+  await page.setExtraHTTPHeaders({ "x-twiggy-test-geo": "13.3409,74.7421" });
+  const paths: string[] = [];
+  page.on("request", (req) => {
+    const path = new URL(req.url()).pathname;
+    if (path.startsWith("/api/")) paths.push(req.method() + " " + path);
+  });
+  const email = crypto.randomUUID() + "@example.org";
+  const password = crypto.randomUUID();
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  const credentials = async () => {
+    await page.getByLabel("Email").fill(email);
+    await page.getByLabel("Password").fill(password);
+  };
+  const verifyLock = async () => {
+    await expect(
+      page.getByRole("heading", {
+        name: "Service is not available in your location",
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(
+      page.getByText(
+        "Twiggy Genie is currently available only in Bengaluru, Mumbai, Delhi, Hyderabad, Chennai, and Pune.",
+        { exact: true },
+      ),
+    ).toBeVisible();
+    await expect(page.locator("header .brand")).toHaveText("Twiggy Genie");
+    await expect(
+      page.locator(
+        "nav, aside, .mobile-bar, .city, input, textarea, select, form, a",
+      ),
+    ).toHaveCount(0);
+    await expect(page.getByRole("button")).toHaveText(["Log out", "Log out"]);
+    await expect(page.locator(".location-body .primary")).toBeInViewport();
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+  };
+  await page.goto("/#group=" + crypto.randomUUID());
+  await credentials();
+  await expect(
+    page.locator('[name="address"], [name="city"], [name="lat"], [name="lng"]'),
+  ).toHaveCount(0);
+  await button("Create account").click();
+  await verifyLock();
+  await page.locator("header button").click();
+  await expect(button("Create account")).toBeVisible();
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.getByText("Have an account? Log in").click();
+  await credentials();
+  await button("Log in").click();
+  await verifyLock();
+  await page.reload();
+  await verifyLock();
+  await page.locator(".location-body .primary").click();
+  await expect(button("Create account")).toBeVisible();
+  expect(paths).toEqual([
+    "POST /api/auth/signup",
+    "POST /api/auth/logout",
+    "POST /api/auth/login",
+    "GET /api/profile",
+    "POST /api/auth/logout",
+  ]);
+  expect(
+    (await page.context().cookies()).some((c) => c.name === "twiggy"),
+  ).toBe(false);
+});
+
+test("moving outside the area locks an active workspace on the next API call", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.getByLabel("Email").fill(crypto.randomUUID() + "@example.org");
+  await page.getByLabel("Password").fill(crypto.randomUUID());
+  await page.getByLabel("Delivery address").fill("Test street");
+  await page.getByRole("button", { name: "Create account" }).click();
+  const input = page.getByLabel("Message Genie");
+  await expect(input).toBeVisible();
+  await page.setExtraHTTPHeaders({ "x-twiggy-test-geo": "13.3409,74.7421" });
+  await input.fill("show cart");
+  await input.press("Enter");
+  await expect(page.locator(".location-gate")).toBeVisible();
+  await expect(page.locator("nav, aside, textarea")).toHaveCount(0);
+});

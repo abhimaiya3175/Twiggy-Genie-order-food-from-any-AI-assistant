@@ -1,6 +1,11 @@
 import { randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import { pool, check, secret, digest, type DB } from "../../lib/db";
+import {
+  requestLocation,
+  serviceAvailable,
+} from "../../packages/domain/location";
 export type Actor = {
+  service_available: boolean;
   uid: string;
   kind: "delegate" | "eval" | "session" | "personal";
   id: string;
@@ -32,11 +37,12 @@ export async function mint(
   kind: string,
   parent?: string,
   context?: string,
+  serviceAvailableAtLogin = true,
 ) {
   const token = secret();
   const { rows } = await db.query(
-    `insert into identity.tokens(uid,digest,kind,expires,parent,context)
-values($1,$2,$3,least(now()+$4::interval,(select expires from identity.tokens where id=$5)),$5,$6) returning id,expires as expires_at`,
+    `insert into identity.tokens(uid,digest,kind,expires,parent,context,permit)
+values($1,$2,$3,least(now()+$4::interval,(select expires from identity.tokens where id=$5)),$5,$6,$7) returning id,expires as expires_at`,
     [
       uid,
       digest(token),
@@ -50,6 +56,7 @@ values($1,$2,$3,least(now()+$4::interval,(select expires from identity.tokens wh
             : "30 days",
       parent,
       context,
+      serviceAvailableAtLogin ? null : "location-blocked",
     ],
   );
   return { ...rows[0], token };
@@ -62,7 +69,10 @@ export async function authenticate(req: Request, mcp = false): Promise<Actor> {
   check(token, "UNAUTHORIZED", 401);
   const a = (
     await pool.query(
-      "select uid,id,kind,context from identity.tokens where digest=$1 and expires>clock_timestamp()",
+      `select t.uid,t.id,t.kind,t.context,t.permit,
+        (u.profile->>'lat')::float8 lat,(u.profile->>'lng')::float8 lng
+        from identity.tokens t join checkout.users u on u.id=t.uid
+        where t.digest=$1 and t.expires>clock_timestamp()`,
       [digest(token)],
     )
   ).rows[0];
@@ -73,5 +83,15 @@ export async function authenticate(req: Request, mcp = false): Promise<Actor> {
     "UNAUTHORIZED",
     401,
   );
-  return a;
+  const { lat, lng, permit, ...actor } = a;
+  // An absent local fixture must not unlock a session issued outside the area.
+  const observed = requestLocation(req.headers);
+  return {
+    ...actor,
+    service_available:
+      observed?.available ??
+      (a.kind === "delegate" ||
+        (permit !== "location-blocked" &&
+          serviceAvailable(req.headers, { lat, lng }))),
+  };
 }

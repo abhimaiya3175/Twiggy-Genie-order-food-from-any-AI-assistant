@@ -4,7 +4,9 @@ import { bounded, trusted, voiceBodyLimit } from "../../lib/http";
 import { transcribe } from "./voice";
 import { rate, Failure, check, pool } from "../../lib/db";
 import { chat } from "./chat";
+import { requireService } from "../../packages/domain/location";
 export async function handle(req: Request, request_id: string, a: Actor) {
+  requireService(a.service_available);
   const url = new URL(req.url),
     path = url.pathname.slice(5),
     method = req.method,

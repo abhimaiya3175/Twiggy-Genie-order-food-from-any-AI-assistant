@@ -1,0 +1,82 @@
+import { centres, type Profile } from "../contracts";
+import { check } from "../database";
+import { geoHeaders, testHeader } from "../sdk/geo-proof";
+import { distance } from "./index";
+
+export const unavailable = "SERVICE_UNAVAILABLE_IN_LOCATION";
+export const localGeo = () =>
+  !process.env.VERCEL &&
+  !process.env.RAILWAY_SERVICE_NAME &&
+  ["test", "development"].includes(process.env.APP_ENV ?? "");
+
+export function serviceCity(lat: number, lng: number) {
+  if (
+    !Number.isFinite(lat) ||
+    !Number.isFinite(lng) ||
+    Math.abs(lat) > 90 ||
+    Math.abs(lng) > 180
+  )
+    return;
+  return (Object.keys(centres) as Profile["city"][]).find((city) => {
+    const [a, b] = centres[city];
+    return distance(lat, lng, a, b) <= 50;
+  });
+}
+
+export function isLocationServiceable(lat: number, lng: number) {
+  return serviceCity(lat, lng) !== undefined;
+}
+
+// Undefined means no observation. Partial or invalid coordinates always deny.
+export function requestLocation(headers: Headers) {
+  const test = localGeo() ? headers.get(testHeader) : null;
+  if (test === null && !geoHeaders.some((key) => headers.has(key))) return;
+  const parts =
+    test === null
+      ? geoHeaders.slice(0, 2).map((key) => headers.get(key))
+      : test.split(",");
+  if (
+    parts.length !== 2 ||
+    parts.some((v) => !v || !/^[+-]?\d+(?:\.\d+)?$/.test(v.trim()))
+  )
+    return { available: false };
+  const lat = Number(parts[0]),
+    lng = Number(parts[1]);
+  const city = serviceCity(lat, lng);
+  return { available: !!city, city, lat, lng };
+}
+
+export function serviceAvailable(
+  headers: Headers,
+  saved: Pick<Profile, "lat" | "lng">,
+) {
+  return (
+    requestLocation(headers)?.available ??
+    (localGeo() && isLocationServiceable(saved.lat, saved.lng))
+  );
+}
+
+export function requireService(available: boolean) {
+  check(available, unavailable, 403);
+}
+
+const publicRoutes = new Set([
+  "POST /api/auth/login",
+  "POST /api/auth/signup",
+  "POST /api/auth/logout",
+  "GET /api/profile",
+]);
+
+export function checkLocationRoute(req: Request) {
+  const route = req.method + " " + new URL(req.url).pathname;
+  if (publicRoutes.has(route)) return;
+  const location = requestLocation(req.headers);
+  // Private agent calls carry a short-lived delegate token, verified by identity.
+  if (
+    !location &&
+    (route === "POST /mcp" || route === "PATCH /api/profile") &&
+    req.headers.has("authorization")
+  )
+    return;
+  requireService(location?.available ?? localGeo());
+}

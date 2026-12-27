@@ -1,4 +1,5 @@
 import "./guard";
+import { setTimeout as delay } from "node:timers/promises";
 import { test, expect, type Page } from "@playwright/test";
 
 const button = (page: Page, name: string) =>
@@ -51,7 +52,17 @@ async function signup(page: Page, url = "/") {
   if (url.includes("#group="))
     await page.getByText("Peanut", { exact: true }).click();
   expect(paths).toHaveLength(0);
+  const signupResponse = page.waitForResponse("**/api/auth/signup");
   await button(page, "Create account").click();
+  const response = await signupResponse;
+  // All browser contexts share the same loopback signup quota.
+  if (response.status() === 429) {
+    const wait = Number(response.headers()["retry-after"]) * 1000;
+    expect(wait).toBeGreaterThan(0);
+    test.setTimeout(test.info().timeout + wait);
+    await delay(wait);
+    await button(page, "Create account").click();
+  }
   await expect(
     url.includes("#group=")
       ? page.getByRole("region", { name: "Group order" })
