@@ -6,6 +6,12 @@ See [Connect a remote assistant](#connect-a-remote-assistant) for a test token a
 
 See the [project checklist](TODO.md) for implementation status, remaining work and hosted verification.
 
+## Test login
+
+Open the [live demo](https://twiggy-genie-order-food-from-any-ai-gold.vercel.app/) and choose **Have an account? Log in**. Enter `twiggy-review-dd4a2b5d@example.com` and the reviewer password provided separately. The test profile is vegetarian, excludes peanuts and has a ₹500 budget. Anyone using the same login shares its cart, settings and order history. Use synthetic data only.
+
+For an independent test, choose **Create account** with a unique email and a password of at least 10 characters. The same 50 km location check applies to both accounts. For MCP testing, [request a fresh bearer token](#connect-a-remote-assistant).
+
 ## Run locally
 
 Use Node 24, pnpm 11.25.0, Docker Compose v2, OpenSSL and free ports 3000, 4100–4106, 55432, 55672 and 56379. Run commands from the repository root. The sample database is disposable. Keep hosted credentials out of the local test environment.
@@ -211,6 +217,16 @@ All 40 original cases (13 distinct requests) use fresh users. The runner indepen
 - An initial run exposed false chicken biryani matches from restaurant words. Search now matches dish terms on the dish itself and checks whole venue names separately. The evaluator also recognizes the catalogue's Hyderabadi prefix.
 
 Re-run with `pnpm eval:live --base-url "$BASE_URL" --all --require-model` for a provider-backed release. Export the matching MODEL_PRICING_JSON to the evaluation process. This strict mode fails on fallback or unavailable cost. Archive reports before rerunning because the two output files are replaced. Use a dated provider price record with numeric USD per million token fields input, cached and output, plus model and date. The estimate assumes output includes all billable generation. Validate provider accounting for the chosen model.
+
+## AI usage log
+
+This retrospective log summarizes development work assisted by OpenAI Codex. The [evaluation results](#measured-sample-results) separately describe Gemini usage inside Genie.
+
+| Development task | Codex assistance | Verification |
+|---|---|---|
+| Cart removal (`3506fd1`) | Traced why “remove everything from my cart” prompted for a dish. Updated the chat handler and the direct clear-cart action. | Tested whole-cart and individual removals, including clearing the cart when chat fails. |
+| Location gate (`a25b753`, `1851f09`) | Added the 50 km check, signed geo forwarding and a separate message for unverified locations. | Checked signed and invalid requests, restricted API access, the locked screen and logout. |
+| Detected city (`f26f106`) | Connected the detected city to menus, weather, cart contents, group orders and checkout. Removed manual city and coordinate controls. | Switched a test session between Bengaluru, Mumbai and Delhi. Checked all five views in Playwright and cross-city restrictions in Vitest. |
 
 ## Release
 
