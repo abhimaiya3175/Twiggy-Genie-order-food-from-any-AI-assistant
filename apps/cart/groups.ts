@@ -1,5 +1,6 @@
 import { check, tx, digest, secret, type DB } from "../../lib/db";
 import { bounded } from "../../lib/http";
+import { profileForCity } from "../../packages/domain/location";
 import { catalog, issue, merge } from "../../lib/policy";
 import {
   groupCreate,
@@ -33,8 +34,8 @@ export async function lockGroup(
   check(a.kind !== "delegate", "FORBIDDEN", 403);
   const group: Session & { valid: boolean } = (
     await db.query(
-      "select *,expires_at>clock_timestamp() valid from checkout.group_sessions where invite_hash=$1 for update",
-      [digest(invite)],
+      "select g.*,g.expires_at>clock_timestamp() valid from checkout.group_sessions g join catalogue.restaurants r on r.id=g.restaurant_id where g.invite_hash=$1 and r.info->>'city'=$2 for update of g",
+      [digest(invite), a.effective_city],
     )
   ).rows[0];
   check(group, "INVALID_INVITE", 404);
@@ -48,9 +49,10 @@ export async function lockGroup(
 export async function groupSnapshot(
   db: DB,
   g: Session,
-  uid: string,
+  actor: Actor,
   edit?: Edit,
 ) {
+  const uid = actor.uid;
   const owner = g.owner_user_id;
   if (edit) {
     check(edit.participant_user_id === uid, "OWN_ITEMS_ONLY", 403);
@@ -109,6 +111,7 @@ export async function groupSnapshot(
     )
   ).rows;
   const host = members.find((m) => m.id === owner)!;
+  host.profile = profileForCity(host.profile, actor.effective_city);
   const menu = await catalog(db, host.profile, g.restaurant_id);
   check(menu.length, "GROUP_LOCATION");
   const selected = await catalog(db, host.profile, g.restaurant_id, [
@@ -161,6 +164,7 @@ export async function groupSnapshot(
   // Removing your own line must remain possible even after a profile changes.
   if (edit?.quantity) check(!problems.size, [...problems][0]);
   const cart = outputs.view_cart.parse({
+    city: host.profile.city,
     cart_id: g.id,
     version: g.revision,
     restaurant_id: g.restaurant_id,
@@ -178,6 +182,7 @@ export async function groupSnapshot(
   const me = members.find((m) => m.id === uid)!;
   const mine = limits(me.profile);
   const view = {
+    city: host.profile.city,
     owner_user_id: owner,
     participant_user_id: uid,
     participants,
@@ -230,7 +235,11 @@ export async function groups(req: Request, a: Actor) {
           a.uid,
         ])
       ).rows[0].profile;
-      const menu = await catalog(db, profile, restaurant_id);
+      const menu = await catalog(
+        db,
+        profileForCity(profile, a.effective_city),
+        restaurant_id,
+      );
       check(menu.length, "NOT_FOUND", 404);
       check(menu[0].r.is_open, "CLOSED");
       const group_invite = secret();
@@ -240,13 +249,13 @@ export async function groups(req: Request, a: Actor) {
           [digest(group_invite), a.uid, restaurant_id],
         )
       ).rows[0];
-      return { group_invite, ...(await groupSnapshot(db, g, a.uid)).view };
+      return { group_invite, ...(await groupSnapshot(db, g, a)).view };
     }
     const edit =
       path === "/api/groups/items" ? groupEdit.parse(body) : undefined;
     const { group_invite } = edit ?? groupView.parse(body);
     const g = await lockGroup(db, a, group_invite);
-    return (await groupSnapshot(db, g, a.uid, edit)).view;
+    return (await groupSnapshot(db, g, a, edit)).view;
   });
   return Response.json(
     { data: result },

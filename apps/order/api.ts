@@ -48,8 +48,8 @@ export async function handle(req: Request, request_id: string, a: Actor) {
       .parse(params);
     const rows = (
       await pool.query(
-        `select *,clock_timestamp() stamp from checkout.orders where uid=$1 and ($2::uuid is null or (placed,id)<(select placed,id from checkout.orders where uid=$1 and id=$2)) order by placed desc,id desc limit $3`,
-        [uid, cursor, limit + 1],
+        `select *,clock_timestamp() stamp from checkout.orders where uid=$1 and snapshot->>'city'=$4 and ($2::uuid is null or (placed,id)<(select placed,id from checkout.orders where uid=$1 and snapshot->>'city'=$4 and id=$2)) order by placed desc,id desc limit $3`,
+        [uid, cursor, limit + 1, a.effective_city],
       )
     ).rows;
     return ok({

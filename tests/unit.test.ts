@@ -29,6 +29,7 @@ it("simulates exact boundaries", () => {
       stamp: new Date(sec * 1000),
       schedule: [0, 10, 25, 55, 90],
       snapshot: {
+        city: "Bengaluru",
         restaurant_id: "R001",
         restaurant_name: "Test",
         items: [],

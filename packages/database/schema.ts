@@ -27,6 +27,7 @@ export const credentials = identity.table("tokens", {
   id: uuid().primaryKey(),
   uid: uuid(),
   kind: text(),
+  delegateCity: text("delegate_city"),
   digest: text(),
   expires: time("expires"),
 });

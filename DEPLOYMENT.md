@@ -105,6 +105,8 @@ Use the same Redis instance and rate hash secret within one environment. Set a r
 
 ## Vercel and promotion
 
+For the city-scoped release, drain old API writers before applying `migrations/004.sql` through the migration command above. It nests cart lines and constraints by city, backfills order cities from restaurants and adds the delegate city field. Deploy the backend services and web app together before resuming traffic. Older clients cannot write the new cart format. Existing conversations without a verified city start fresh.
+
 Before rolling out the location gate, set the same independent random `GEO_PROXY_SECRET` of at least 32 characters on Vercel and the Railway gateway. Use different values for preview and production. Keep it server-only and separate from `SERVICE_SECRET`. Roll out the proxy and backend together. The Next.js proxy signs [Vercel IP location headers](https://vercel.com/docs/headers/request-headers) for the API and MCP rewrites. The gateway rejects missing, invalid or expired location evidence for protected user requests. Without matching secrets, even nearby users see the unavailable screen.
 
 Use the Vercel origin for API clients and MCP. Hosted availability depends on the public IP coordinates for each request. The city label and saved profile do not override the 50 km check. Run smoke tests and scheduled public API jobs from a supported area. Test overrides work only on local test or development servers.

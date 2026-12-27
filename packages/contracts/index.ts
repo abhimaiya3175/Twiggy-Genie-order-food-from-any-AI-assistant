@@ -229,6 +229,7 @@ const items = z.array(
   ),
   currency = z.literal("INR");
 const cart = z.object({
+  city,
   cart_id: id,
   version: int,
   restaurant_id: rid.nullable(),
@@ -252,6 +253,7 @@ const status = z.enum([
   "CANCELLED",
 ]);
 const order = z.object({
+  city,
   order_id: id,
   restaurant_id: rid,
   restaurant_name: str,

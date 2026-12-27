@@ -4,7 +4,8 @@ export type Account = Profile & {
   version: number;
   service_available: boolean;
   location_verified: boolean;
-  location_source: "automatic" | "pin";
+  location_source: "detected";
+  effective_city: Profile["city"] | null;
 };
 export const locationError = "SERVICE_UNAVAILABLE_IN_LOCATION";
 export type Cart = Result<"view_cart">;
@@ -99,16 +100,14 @@ const reasons: Record<string, string> = {
   INVITE_EXPIRED: "This group invite expired. Ask the host for a new link.",
   OWN_ITEMS_ONLY: "You can only change your own dishes.",
   OWNER_ONLY: "Only the host can check out this group order.",
-  GROUP_LOCATION:
-    "The host’s delivery city has changed. Start a new group order.",
+  GROUP_LOCATION: "This group order is outside your detected city.",
   GROUP_CLOSED: "This group order has already been placed.",
   INVALID_LOGIN:
     "The email or password didn’t match. Check your details and try again.",
   EMAIL_TAKEN: "This email already has an account. Try logging in.",
   UNAUTHORIZED: "Your session expired. Reload to log in again.",
   INVALID_INPUT: "Check the fields and try again.",
-  OUTSIDE_SERVICE_AREA: "Set a delivery pin within 50 km of the city centre.",
-  CLEAR_CART_BEFORE_CHANGING_CITY: "Clear your cart before changing cities.",
+  CITY_CHANGED: "Your detected city has changed. Reloading…",
   STALE_PROFILE: "Your preferences changed elsewhere. Reload before saving.",
   BUDGET_EXCEEDED:
     "This would exceed your cart limit. Reduce the quantity or review your budget.",
@@ -145,6 +144,8 @@ export const explain = (code: string) =>
 export class Problem extends Error {
   constructor(public code: string) {
     super(explain(code));
+    if (code === "CITY_CHANGED" && typeof window !== "undefined")
+      window.location.reload();
     if (code === locationError && typeof window !== "undefined")
       window.dispatchEvent(new Event(locationError));
   }
@@ -153,6 +154,13 @@ export const problem = (e: unknown) =>
   e instanceof Problem
     ? e.message
     : "Couldn’t connect. Check your connection and try again.";
+export function workspaceHeaders() {
+  const city = document.querySelector<HTMLElement>("[data-effective-city]")
+    ?.dataset.effectiveCity;
+  const headers = new Headers({ "Content-Type": "application/json" });
+  if (city) headers.set("x-twiggy-expected-city", city);
+  return headers;
+}
 export async function api<T>(
   path: string,
   data?: object,
@@ -162,7 +170,7 @@ export async function api<T>(
   const res = await fetch("/api/" + path, {
     method,
     signal,
-    headers: { "Content-Type": "application/json" },
+    headers: workspaceHeaders(),
     body: JSON.stringify(data),
   });
   if (res.status === 204) return undefined as T;

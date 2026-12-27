@@ -140,7 +140,7 @@ function Receipt({ cart }: { cart: Cart }) {
         </div>
         {cart.eta_minutes != null && (
           <div className="row">
-            <span>Estimated delivery</span>
+            <span>Estimated delivery · {cart.city}</span>
             <b className="price">{cart.eta_minutes} min</b>
           </div>
         )}
@@ -313,7 +313,9 @@ export function CartPanel({
           <div className="row">
             <h2>
               <ShoppingBag />
-              Your cart
+              <span>
+                Your cart <small>{cart.city}</small>
+              </span>
             </h2>
             <span className="badge">
               {count} <span>{count === 1 ? "item" : "items"}</span>
@@ -461,6 +463,7 @@ export function OrderCard({
         <strong className="price">{money(o.total)}</strong>
       </div>
       <small>
+        {o.city} ·{" "}
         {new Date(o.placed_at).toLocaleString("en-IN", {
           day: "numeric",
           month: "short",
@@ -501,14 +504,15 @@ export function OrderCard({
   );
 }
 export function Orders({
+  city,
   orders,
   ...actions
-}: { orders: Order[] } & OrderActions) {
+}: { city: string; orders: Order[] } & OrderActions) {
   const current = orders.filter(active),
     recent = orders.filter((o) => !active(o));
   return (
     <div className="stack orders">
-      <h1>Orders</h1>
+      <h1>Orders in {city}</h1>
       {!orders.length && (
         <div className="box empty">
           <span>

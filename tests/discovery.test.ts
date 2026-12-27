@@ -408,7 +408,7 @@ it("persists chat preferences through identity, protects exclusions and voids pe
   const pending = await ask("order D2114");
   expect(pending.preview.total).toBe(272);
   const blocked = await ask("set my default city to Mumbai");
-  expect(blocked.notice.code).toBe("CLEAR_CART_BEFORE_CHANGING_CITY");
+  expect(blocked.notice.code).toBe("AUTOMATIC_LOCATION");
   expect(blocked.preferences).toBeUndefined();
   const changed = await ask("set my spice level to 1");
   expect(changed.cart.can_preview).toBe(false);
@@ -416,10 +416,11 @@ it("persists chat preferences through identity, protects exclusions and voids pe
   expect((await ask("yes")).order).toBeUndefined();
   await ask("clear cart");
   const moved = await ask("change my city to Mumbai");
-  expect(moved.preferences.city).toBe("Mumbai");
+  expect(moved.preferences).toBeUndefined();
+  expect(moved.notice.code).toBe("AUTOMATIC_LOCATION");
   expect(
     (await conversation(token)("what are my settings?")).reply.message,
-  ).toContain("Mumbai");
+  ).toContain("Bengaluru");
   const reset = await ask("reset my preferences");
   expect(reset.preferences).toMatchObject({
     budget: 500,

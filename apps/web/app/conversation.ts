@@ -1,6 +1,7 @@
 import type { SavedPreferences } from "../../../packages/contracts";
 import {
   Problem,
+  workspaceHeaders,
   explain,
   money,
   type Turn,
@@ -138,7 +139,7 @@ export async function streamTurn(
 ) {
   const response = await fetch("/api/chat", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: workspaceHeaders(),
     body: JSON.stringify(request),
   });
   if (!response.ok) throw new Problem((await response.json()).code);

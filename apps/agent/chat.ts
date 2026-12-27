@@ -83,6 +83,7 @@ type Event = { name: string; data: object };
 const approved = /^(yes|confirm|haan|yes please|place order)[.!]*$/;
 export async function chat(actor: Actor, raw: unknown) {
   const x = input.parse(raw),
+    city = actor.effective_city,
     uid = actor.uid,
     id = x.conversation_id || x.sessionId || randomUUID(),
     turn = x.client_turn_id;
@@ -91,6 +92,8 @@ export async function chat(actor: Actor, raw: unknown) {
     "INVALID_INPUT",
     422,
   );
+  check(city, "SERVICE_UNAVAILABLE_IN_LOCATION", 403);
+  const turnDigest = fingerprint([city, x]);
   const work = await tx(async (db) => {
     await db.query("select id from checkout.users where id=$1 for update", [
       uid,
@@ -102,14 +105,15 @@ export async function chat(actor: Actor, raw: unknown) {
       ])
     ).rows[0];
     if (prev) {
-      check(prev.digest === fingerprint(x), "KEY_CONFLICT");
+      check(prev.digest === turnDigest, "KEY_CONFLICT");
       check(prev.events, "TURN_BUSY");
       return { replay: prev.events as Event[] };
     }
     if (!x.conversation_id && !x.sessionId)
-      await db.query("insert into agent.chats(id,uid) values($1,$2)", [
+      await db.query("insert into agent.chats(id,uid,state) values($1,$2,$3)", [
         id,
         uid,
+        { effective_city: city },
       ]);
     const row = (
       await db.query(
@@ -117,16 +121,21 @@ export async function chat(actor: Actor, raw: unknown) {
         [uid, id],
       )
     ).rows[0];
-    check(row, "NOT_FOUND", 404);
+    check(row?.state.effective_city === city, "NOT_FOUND", 404);
     check(!row.busy, "TURN_BUSY");
-    const delegated = await mint(db, uid, "delegate", actor.id, id);
+    const delegated = await mint(db, uid, {
+      kind: "delegate",
+      parent: actor.id,
+      context: id,
+      city,
+    });
     await db.query(
       "update agent.chats set lease=now()+interval '60 seconds', active=$2 where id=$1",
       [id, delegated.id],
     );
     await db.query(
       "insert into agent.turns(uid,id,chat,digest) values($1,$2,$3,$4)",
-      [uid, turn, id, fingerprint(x)],
+      [uid, turn, id, turnDigest],
     );
     const recent = await db.query(
       "select events from agent.turns where uid=$1 and chat=$2 and events is not null order by created desc limit 12",
@@ -174,6 +183,9 @@ export async function chat(actor: Actor, raw: unknown) {
     ): Promise<Result<T>> => {
       check(++calls <= 6 && !deadline.aborted, "LIMIT");
       const params = inputs[name].parse(args);
+      if (name === "search_restaurants") Object.assign(params, { city });
+      if (name === "get_menu" && "restaurant_id" in params)
+        params.filters = { ...params.filters, city };
       await pool.query("update identity.tokens set permit=$1 where id=$2", [
         permission(name, params),
         delegated.id,
@@ -534,8 +546,10 @@ export async function chat(actor: Actor, raw: unknown) {
             "”."
           );
         }
+        if (preference.kind === "update" && preference.fields.city)
+          throw new Failure("AUTOMATIC_LOCATION", 403);
         if (preference.kind === "invalid")
-          return "I couldn’t save that change. Try a supported city, listed allergen, diet, spice from 0 to 5, whole-rupee budget or chatbot tone.";
+          return "I couldn’t save that change. Try a listed allergen, diet, spice from 0 to 5, whole-rupee budget or chatbot tone.";
         const patch = changesFor(preference, c.preferences);
         if (!patch)
           return hi && /budget/.test(s)
@@ -562,9 +576,6 @@ export async function chat(actor: Actor, raw: unknown) {
             : "Aapka budget ₹" + saved.budget + " save ho gaya.";
         return (
           describe(saved, patch.changes) +
-          (saved.city !== c.preferences.city
-            ? " I moved your delivery pin to the city centre. Review your address in Settings."
-            : "") +
           (preference.kind === "reset"
             ? " I kept your delivery location, excluded allergens and any Jain or vegan requirements."
             : "")
@@ -850,14 +861,14 @@ export async function chat(actor: Actor, raw: unknown) {
       if (discovery) return discovery;
       const local =
         route === "advice" && c.preferences && wantsContext(s)
-          ? await localContext(c.preferences.city)
+          ? await localContext(city)
           : undefined;
       const proposal = await plan(prompt, hard, (data) => send("usage", data), {
         ...memory,
         local: local?.details,
       });
       if (proposal?.needsPreferenceClarification)
-        return "Which setting should I save? Try “Cap my budget at ₹300” or “Make my default city Pune”.";
+        return "Which setting should I save? Try “Cap my budget at ₹300” or “Prefer mild spice”.";
       if (!proposal) {
         if (hi) return "Kya khane ka mann hai? Dish ya cuisine bataiye.";
         if (route === "advice")
@@ -1049,8 +1060,10 @@ export async function chat(actor: Actor, raw: unknown) {
           " saved budget. " +
           (quote.edit ? "Your cart hasn’t changed. " : "") +
           "Choose a budget option to review the order."
-        : code === "CLEAR_CART_BEFORE_CHANGING_CITY"
-          ? "Clear your cart before changing your saved city. Your city hasn’t changed."
+        : code === "AUTOMATIC_LOCATION"
+          ? "Your delivery city is detected automatically. You’re currently in " +
+            city +
+            "."
           : code === "STALE_PROFILE"
             ? "Your settings changed elsewhere. Please check the latest settings before trying again."
             : code === "MEMORY_DISABLED" || code === "NO_ELIGIBLE_USUAL"

@@ -8,6 +8,7 @@ import {
   money,
   problem,
   Problem,
+  workspaceHeaders,
   type Preview,
   type Cart,
   type Order,
@@ -38,7 +39,7 @@ export function StartGroup({
     try {
       if (!restaurant_id) {
         const data = await api<Result<"search_restaurants">>(
-          "restaurants?limit=25",
+          "restaurants?limit=25&city=" + encodeURIComponent(cart.city),
         );
         setVenues(data.restaurants);
       } else {
@@ -72,8 +73,8 @@ export function StartGroup({
         >
           <h2>Choose a group restaurant</h2>
           <p>
-            Your personal cart stays separate. Your saved budget applies to the
-            full group order.
+            Showing restaurants in {cart.city}. Your personal cart stays
+            separate. Your saved budget applies to the full group order.
           </p>
           <button disabled={loading} onClick={() => setVenues(undefined)}>
             Cancel
@@ -231,7 +232,7 @@ export function GroupPanel({
     if (!review) return;
     const res = await fetch("/api/groups/orders", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: workspaceHeaders(),
       body: JSON.stringify({
         group_invite: invite,
         confirmation_id: review.preview_ref,
@@ -270,7 +271,9 @@ export function GroupPanel({
               <span className="badge">
                 <Users /> Group order · {host ? "Host" : "Guest"}
               </span>
-              <h2>{group.restaurant_name}</h2>
+              <h2>
+                {group.restaurant_name} · {group.city}
+              </h2>
             </div>
             {group.placed ? (
               <p role="status">

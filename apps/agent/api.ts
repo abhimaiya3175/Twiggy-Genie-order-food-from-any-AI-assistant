@@ -33,8 +33,8 @@ export async function handle(req: Request, request_id: string, a: Actor) {
     if (method === "GET") {
       const id = z.uuid().parse(path.split("/")[1]);
       const rows = await pool.query(
-        "select id,events from agent.turns where chat=$1 and uid=$2 order by created desc limit 20",
-        [id, uid],
+        "select id,events from agent.turns where chat=$1 and uid=$2 and exists(select 1 from agent.chats where id=$1 and uid=$2 and state->>'effective_city'=$3) order by created desc limit 20",
+        [id, uid, a.effective_city],
       );
       check(rows.rowCount, "NOT_FOUND", 404);
       return ok({

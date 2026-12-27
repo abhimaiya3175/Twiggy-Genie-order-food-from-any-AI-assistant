@@ -99,7 +99,7 @@ test("desktop keeps serving counts and restrictions through suggestions and pers
   await expect(page.getByRole("button", { name: "Confirm order" })).toHaveCount(
     0,
   );
-  await page.getByRole("button", { name: "Bengaluru" }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByLabel("Current password").fill(password);
   await page.getByRole("button", { name: "Create token" }).click();
   await expect(page.getByLabel(/Copy now/)).toBeVisible();

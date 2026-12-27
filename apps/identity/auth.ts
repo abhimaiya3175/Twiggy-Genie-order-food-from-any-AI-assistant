@@ -1,11 +1,13 @@
 import { randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import { pool, check, secret, digest, type DB } from "../../lib/db";
 import {
+  effectiveCity,
+  type City,
   requestLocation,
-  serviceAvailable,
 } from "../../packages/domain/location";
 export type Actor = {
   service_available: boolean;
+  effective_city: City | null;
   uid: string;
   kind: "delegate" | "eval" | "session" | "personal";
   id: string;
@@ -34,15 +36,17 @@ export async function verify(value: string, stored?: string) {
 export async function mint(
   db: DB,
   uid: string,
-  kind: string,
-  parent?: string,
-  context?: string,
-  serviceAvailableAtLogin = true,
+  grant:
+    | { kind: "personal" }
+    | { kind: "session" | "eval"; service_available: boolean }
+    | { kind: "delegate"; parent: string; context: string; city: City },
 ) {
+  const { kind } = grant;
+  const delegate = grant.kind === "delegate" ? grant : undefined;
   const token = secret();
   const { rows } = await db.query(
-    `insert into identity.tokens(uid,digest,kind,expires,parent,context,permit)
-values($1,$2,$3,least(now()+$4::interval,(select expires from identity.tokens where id=$5)),$5,$6,$7) returning id,expires as expires_at`,
+    `insert into identity.tokens(uid,digest,kind,expires,parent,context,permit,delegate_city)
+values($1,$2,$3,least(now()+$4::interval,(select expires from identity.tokens where id=$5)),$5,$6,$7,$8) returning id,expires as expires_at`,
     [
       uid,
       digest(token),
@@ -54,9 +58,12 @@ values($1,$2,$3,least(now()+$4::interval,(select expires from identity.tokens wh
           : kind === "session"
             ? "7 days"
             : "30 days",
-      parent,
-      context,
-      serviceAvailableAtLogin ? null : "location-blocked",
+      delegate?.parent,
+      delegate?.context,
+      "service_available" in grant && !grant.service_available
+        ? "location-blocked"
+        : null,
+      delegate?.city,
     ],
   );
   return { ...rows[0], token };
@@ -69,7 +76,7 @@ export async function authenticate(req: Request, mcp = false): Promise<Actor> {
   check(token, "UNAUTHORIZED", 401);
   const a = (
     await pool.query(
-      `select t.uid,t.id,t.kind,t.context,t.permit,
+      `select t.uid,t.id,t.kind,t.context,t.permit,t.delegate_city,
         (u.profile->>'lat')::float8 lat,(u.profile->>'lng')::float8 lng
         from identity.tokens t join checkout.users u on u.id=t.uid
         where t.digest=$1 and t.expires>clock_timestamp()`,
@@ -83,15 +90,17 @@ export async function authenticate(req: Request, mcp = false): Promise<Actor> {
     "UNAUTHORIZED",
     401,
   );
-  const { lat, lng, permit, ...actor } = a;
-  // An absent local fixture must not unlock a session issued outside the area.
-  const observed = requestLocation(req.headers);
-  return {
-    ...actor,
-    service_available:
-      observed?.available ??
-      (a.kind === "delegate" ||
-        (permit !== "location-blocked" &&
-          serviceAvailable(req.headers, { lat, lng }))),
-  };
+
+  const { lat, lng, permit, delegate_city, ...actor } = a;
+  // A delegate can only use the city verified for this one chat turn. Its
+  // internal MCP requests have no end-user geo headers.
+  const observed =
+    a.kind === "delegate" ? requestLocation(req.headers) : undefined;
+  const effective_city =
+    a.kind === "delegate"
+      ? !observed || observed.city === delegate_city
+        ? delegate_city
+        : null
+      : effectiveCity(req.headers, { lat, lng }, permit !== "location-blocked");
+  return { ...actor, effective_city, service_available: !!effective_city };
 }

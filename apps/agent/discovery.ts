@@ -134,8 +134,10 @@ export async function discover(
   );
   if ([...cities].some((city) => city !== c.preferences?.city))
     return hi
-      ? "Kaunsi city mein delivery chahiye? Settings mein city badal sakte hain."
-      : "Which city should I use? You can change your delivery city in Settings.";
+      ? "Delivery ke liye " + c.city + " automatically detect hua hai."
+      : "Your delivery city is detected automatically. I can show restaurants in " +
+          c.city +
+          ".";
   const reference =
     previous ??
     (c.items.length

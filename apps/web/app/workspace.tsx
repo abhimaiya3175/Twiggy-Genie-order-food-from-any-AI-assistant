@@ -10,7 +10,6 @@ import {
   Settings2,
   ShoppingBag,
   Users,
-  ChevronRight,
   Clock3,
   X,
   ChevronUp,
@@ -35,7 +34,6 @@ import {
   type Edit,
   type Send,
 } from "./common";
-import { centres } from "../../../packages/contracts";
 import { Chat } from "./chat";
 import { Welcome, Settings } from "./profile";
 import { CartPanel, OrderCard, Orders, Review } from "./checkout";
@@ -144,7 +142,7 @@ export default function Workspace({
     [logout, setLogout] = useState(false);
   const channel = useRef<BroadcastChannel | null>(null),
     locked = useRef(false);
-  const cartId = cart?.cart_id,
+  const cartId = cart && cart.cart_id + ":" + cart.city,
     version = cart?.version;
   const pending = orders.filter(active);
   const updateOrder = useCallback((o: Order) => {
@@ -206,7 +204,8 @@ export default function Workspace({
     }
     const [c, o] = await Promise.all([api<Cart>("cart"), recent()]);
     if (signal?.aborted) return;
-    const id = thread(c.cart_id);
+    if (c.city !== profile.effective_city) return location.reload();
+    const id = thread(c.cart_id + ":" + c.city);
     if (id) {
       try {
         const history = await api<History>(
@@ -232,7 +231,7 @@ export default function Workspace({
       } catch (e) {
         if (signal?.aborted) return;
         if (e instanceof Problem && e.code === "NOT_FOUND")
-          thread(c.cart_id, null);
+          thread(c.cart_id + ":" + c.city, null);
         else if (e instanceof Problem && e.code === locationError) return;
         else setError("Couldn’t restore Genie’s replies. Reload to try again.");
       }
@@ -297,7 +296,7 @@ export default function Workspace({
       try {
         const c = await api<Cart>("cart");
         if (closed || locked.current) return;
-        if (c.cart_id !== cartId) return location.reload();
+        if (c.cart_id + ":" + c.city !== cartId) return location.reload();
         if (force || c.version !== (version ?? 0)) {
           const [profile, o] = await Promise.all([
             api<Account>("profile"),
@@ -348,7 +347,7 @@ export default function Workspace({
         invalidate();
         await Promise.allSettled([
           api<Cart>("cart").then((c) => {
-            if (c.cart_id === cartId) setCart(c);
+            if (c.cart_id + ":" + c.city === cartId) setCart(c);
             else location.reload();
           }),
           recent().then((o) => setOrders(o.orders)),
@@ -364,7 +363,6 @@ export default function Workspace({
     const f = Object.fromEntries(data);
     void run(async () => {
       const profile = {
-        ...(f.city ? { city: f.city, lat: +f.lat, lng: +f.lng } : {}),
         diet: f.diet,
         budget: +f.budget,
         address: f.address,
@@ -440,12 +438,7 @@ export default function Workspace({
               setAccount((previous) => {
                 if (!previous || previous.version > saved.version)
                   return previous;
-                const [lat, lng] = centres[saved.city];
-                return {
-                  ...previous,
-                  ...saved,
-                  ...(previous.city === saved.city ? {} : { lat, lng }),
-                };
+                return { ...previous, ...saved };
               });
               channel.current?.postMessage("refresh");
             }
@@ -739,11 +732,14 @@ export default function Workspace({
             ))}
           </nav>
           <div className="head-actions">
-            <button className="city" onClick={() => open("Settings")}>
-              <MapPin />
-              {account.city}
-              <ChevronRight />
-            </button>
+            <span
+              className="city"
+              data-effective-city={account.effective_city}
+              title="Detected automatically from your location"
+            >
+              <MapPin aria-hidden="true" />
+              {account.effective_city}
+            </span>
             <button
               title="Log out"
               aria-label="Log out"
@@ -780,12 +776,7 @@ export default function Workspace({
           {view !== "Genie chat" && (
             <div className="scroll" key={view}>
               {view === "Explore" ? (
-                <Explore
-                  cart={cart}
-                  edit={edit}
-                  busy={busy}
-                  city={account.city}
-                />
+                <Explore cart={cart} edit={edit} busy={busy} city={cart.city} />
               ) : view === "Cart" ? (
                 <div
                   className={
@@ -810,7 +801,7 @@ export default function Workspace({
                   )}
                 </div>
               ) : view === "Orders" ? (
-                <Orders orders={orders} {...actions} />
+                <Orders city={cart.city} orders={orders} {...actions} />
               ) : (
                 <Settings busy={busy} profile={account} save={save} />
               )}

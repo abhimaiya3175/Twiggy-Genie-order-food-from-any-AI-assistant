@@ -2,7 +2,6 @@ import { useState, useEffect } from "react";
 import {
   ArrowRight,
   Check,
-  ChevronDown,
   Copy,
   Eye,
   EyeOff,
@@ -12,7 +11,6 @@ import {
   ShieldCheck,
   LoaderCircle,
 } from "lucide-react";
-import { centres } from "../../../packages/contracts";
 import {
   api,
   problem,
@@ -110,24 +108,7 @@ function Fields({
   busy?: boolean;
   automaticLocation?: boolean;
 }) {
-  const [city, setCity] = useState(p?.city ?? "Bengaluru");
-  const [lat, lng] = centres[city];
-  const editablePin = p?.location_source === "pin";
   const [dietValue, setDietValue] = useState(p?.diet ?? "veg");
-  const citySelect = (
-    <label>
-      City
-      <select
-        name="city"
-        value={city}
-        onChange={(e) => setCity(e.target.value as Account["city"])}
-      >
-        {Object.keys(centres).map((c) => (
-          <option key={c}>{c}</option>
-        ))}
-      </select>
-    </label>
-  );
   const diet = (
     <label>
       Diet
@@ -224,56 +205,24 @@ function Fields({
   );
   const location = (
     <>
-      <div className={editablePin ? "address" : undefined}>
-        {editablePin && citySelect}
-        <label>
-          Delivery address
-          <input
-            name="address"
-            required
-            autoComplete="street-address"
-            placeholder="Street and neighbourhood"
-            minLength={5}
-            maxLength={300}
-            defaultValue={p?.address}
-          />
-        </label>
-      </div>
-      {editablePin && (
-        <details className="pin">
-          <summary>
-            <MapPin /> Delivery pin{" "}
-            <span>· {city === p?.city ? "Saved location" : "City centre"}</span>
-            <ChevronDown />
-          </summary>
-          <div className="pair" key={city}>
-            <label>
-              Latitude
-              <input
-                type="number"
-                step="any"
-                name="lat"
-                required
-                defaultValue={p?.city === city ? p.lat : lat}
-              />
-            </label>
-            <label>
-              Longitude
-              <input
-                type="number"
-                step="any"
-                name="lng"
-                required
-                defaultValue={p?.city === city ? p.lng : lng}
-              />
-            </label>
-          </div>
-          <small>
-            Stay within 50 km of the city centre. Your pin determines delivery
-            time.
-          </small>
-        </details>
+      {p && (
+        <div className="detected-city">
+          <strong>{p.effective_city}</strong>
+          <small>Detected automatically from your location</small>
+        </div>
       )}
+      <label>
+        Delivery address
+        <input
+          name="address"
+          required
+          autoComplete="street-address"
+          placeholder="Street and neighbourhood"
+          minLength={5}
+          maxLength={300}
+          defaultValue={p?.address}
+        />
+      </label>
     </>
   );
   return p ? (
@@ -291,7 +240,7 @@ function Fields({
       <section className="box stack">
         <h2>
           <MapPin />
-          {editablePin ? "Location & delivery pin" : "Delivery address"}
+          Location &amp; delivery
         </h2>
         {location}
       </section>

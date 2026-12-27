@@ -243,7 +243,7 @@ export function Chat({
         </div>
         <div className="profile-line">
           <MapPin />
-          {account.city}
+          {account.effective_city}
           <i />
           {diets[account.diet]}
           {(account.spice_limit ?? 5) < 5 && (

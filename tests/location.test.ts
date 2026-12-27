@@ -30,6 +30,170 @@ const inside = {
 };
 afterEach(() => vi.unstubAllEnvs());
 
+it("scopes one session, chat, menus, carts, groups and approvals to each detected city", async () => {
+  const credentials = {
+    email: crypto.randomUUID() + "@example.org",
+    password: crypto.randomUUID(),
+  };
+  let city: keyof typeof centres = "Bengaluru";
+  let auth: Record<string, string> = {};
+  const call = (path: string, body?: object, method = body ? "POST" : "GET") =>
+    fetch(base + "/api/" + path, {
+      method,
+      headers: {
+        origin: base,
+        "content-type": "application/json",
+        [testHeader]: centres[city].join(","),
+        ...auth,
+      },
+      body: JSON.stringify(body),
+    });
+  const data = async (path: string, body?: object, method?: string) => {
+    const res = await call(path, body, method);
+    const json = await res.json();
+    expect(res.ok, path + " " + json.code).toBe(true);
+    return json.data;
+  };
+  const signup = await data("auth/signup", {
+    ...credentials,
+    profile: { diet: "nonveg", allergens: [], budget: 4000, city: "Pune" },
+  });
+  expect(signup).toMatchObject({
+    effective_city: city,
+    location_source: "detected",
+    profile: { city },
+  });
+  city = "Mumbai";
+  const login = await call("auth/login", credentials);
+  expect((await login.json()).data).toMatchObject({
+    effective_city: city,
+    location_source: "detected",
+    profile: { city },
+  });
+  auth = { cookie: login.headers.get("set-cookie")!.split(";")[0] };
+  for (const override of [
+    { city: "Delhi" },
+    { lat: 13.3409, lng: 74.7421 },
+    { effective_city: "Pune" },
+  ]) {
+    const res = await call(
+      "profile",
+      { expected_version: 1, ...override },
+      "PATCH",
+    );
+    expect(res.status).toBe(403);
+    expect((await res.json()).code).toBe("AUTOMATIC_LOCATION");
+  }
+  const patch = {
+    address: "Test lane 9",
+    budget: 3000,
+    remember_usual: true,
+    tone: "friendly",
+    spice_limit: 5,
+    allergens: [],
+    diet: "veg",
+  };
+  expect(
+    await data("profile", { expected_version: 1, ...patch }, "PATCH"),
+  ).toMatchObject({ ...patch, city, effective_city: city });
+  const bearer = (await data("auth/tokens", { password: credentials.password }))
+    .token;
+  let mumbaiChat = "";
+  for (const detected of ["Bengaluru", "Mumbai", "Delhi"] as const) {
+    city = detected;
+    expect(await data("profile")).toMatchObject({
+      ...patch,
+      city,
+      effective_city: city,
+      location_source: "detected",
+      service_available: true,
+    });
+    const { restaurants } = await data("restaurants?limit=25");
+    expect(restaurants.length).toBeGreaterThan(0);
+    for (const r of restaurants) expect(r.city).toBe(city);
+    const menu = await data(
+      "restaurants/" + restaurants[0].restaurant_id + "/menu",
+    );
+    expect(menu.restaurant.city).toBe(city);
+    const chat = await call("chat", {
+      client_turn_id: crypto.randomUUID(),
+      message: "What should I eat right now?",
+    });
+    const events = Object.fromEntries(
+      (await chat.text())
+        .trim()
+        .split("\n\n")
+        .map((block) => {
+          const [event, payload] = block.split("\ndata: ");
+          return [event.slice(7), JSON.parse(payload)];
+        }),
+    );
+    expect(events.reply.message).toContain("ideas for " + city);
+    expect(events.choices.items.length).toBeGreaterThan(0);
+    for (const dish of events.choices.items)
+      expect(
+        restaurants.map((r: { restaurant_id: string }) => r.restaurant_id),
+      ).toContain(dish.restaurant_id);
+    if (city === "Mumbai") mumbaiChat = events.conversation.conversation_id;
+  }
+  expect((await call("chat/" + mumbaiChat)).status).toBe(404);
+  expect((await call("restaurants?city=Mumbai")).status).toBe(422);
+  auth = { authorization: "Bearer " + bearer };
+  city = "Bengaluru";
+  const invite = await data("groups", { restaurant_id: "R085" });
+  const group = { group_invite: invite.group_invite };
+  const edit = { dish_id: "D2114", idempotency_key: crypto.randomUUID() };
+  expect(await data("cart/items", edit)).toMatchObject({ city, total: 272 });
+  const preview = await data("orders/preview", {});
+  const confirmation = { confirmation_id: preview.confirmation_id };
+  expect(preview.city).toBe(city);
+  city = "Mumbai";
+  expect(await data("cart")).toMatchObject({ city, items: [], total: 0 });
+  expect((await call("restaurants/R085/menu")).status).toBe(404);
+  expect((await call("groups", { restaurant_id: "R085" })).status).toBe(404);
+  for (const path of ["groups/view", "groups/preview"])
+    expect((await call(path, group)).status).toBe(404);
+  expect((await call("cart/items", edit)).status).toBe(409);
+  expect((await call("cart/items", { dish_id: "D2114" })).status).toBe(409);
+  expect((await call("orders", confirmation)).status).toBe(409);
+  city = "Bengaluru";
+  expect(await data("groups/view", group)).toMatchObject({ city });
+  expect(await data("cart")).toMatchObject({ city, total: 272 });
+  const order = await data("orders", confirmation);
+  expect(order.city).toBe(city);
+  city = "Delhi";
+  const { restaurants } = await data("restaurants");
+  const { restaurant_id, matches } = restaurants[0];
+  const localGroup = await data("groups", { restaurant_id });
+  expect(localGroup.city).toBe(city);
+  expect(localGroup.menu.length).toBeGreaterThan(0);
+  const localEdit = { dish_id: matches[0].dish_id };
+  auth["x-twiggy-expected-city"] = "Bengaluru";
+  const stale = await call("cart/items", localEdit);
+  expect(stale.status).toBe(409);
+  expect((await stale.json()).code).toBe("CITY_CHANGED");
+  delete auth["x-twiggy-expected-city"];
+  expect(await data("cart")).toMatchObject({ city, items: [] });
+  expect(await data("cart/items", localEdit)).toMatchObject({
+    city,
+    restaurant_id,
+  });
+  expect(await data("orders/preview", {})).toMatchObject({
+    city,
+    masked_destination: "•••, Delhi",
+  });
+  expect((await data("orders")).orders).toEqual([]);
+  expect((await call("orders/" + order.order_id)).status).toBe(404);
+  expect((await call("orders/" + order.order_id + "/cancel", {})).status).toBe(
+    404,
+  );
+  city = "Bengaluru";
+  expect(await data("cart")).toMatchObject({ city, items: [] });
+  expect((await data("orders")).orders).toMatchObject([
+    { city, order_id: order.order_id },
+  ]);
+}, 30000);
+
 it("forwards all three automatic headers with fresh proof and strips client overrides on Vercel", () => {
   const secret = crypto.randomUUID();
   vi.stubEnv("VERCEL", "1");

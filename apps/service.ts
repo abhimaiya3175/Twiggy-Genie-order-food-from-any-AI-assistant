@@ -70,7 +70,8 @@ async function ready(role: Role) {
   return Response.json({ ready: true });
 }
 async function dispatch(role: Role, p: Packet, signal: AbortSignal) {
-  if (p.actor) requireService(p.actor.service_available);
+  if (p.actor)
+    requireService(p.actor.service_available && !!p.actor.effective_city);
   if (p.action === "tool" && p.tool && p.actor) {
     check(
       owner(p.tool) === role ||

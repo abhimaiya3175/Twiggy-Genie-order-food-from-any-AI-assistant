@@ -14,6 +14,7 @@ import {
   type Result,
 } from "../../lib/schema";
 import type { z } from "zod";
+import { profileForCity } from "../../packages/domain/location";
 import { groupSnapshot, lockGroup } from "./groups";
 type User = {
   id: string;
@@ -126,6 +127,7 @@ async function cart(db: DB, u: User) {
     revisions: rows.map((r) => r.revision),
     name: rows[0]?.r.name,
     cart: outputs.view_cart.parse({
+      city: p.city,
       cart_id: u.cart_id,
       restaurant_name: rows[0]?.r.name,
       constraints: {
@@ -194,7 +196,7 @@ async function suggestUsual(db: DB, u: User, extra?: Rules) {
   check(!Object.keys(u.lines).length, "CART_NOT_EMPTY");
   const history = await db.query(
     `with recent as (
-       select placed,snapshot from checkout.orders where uid=$1 and group_id is null and cancelled is null
+       select placed,snapshot from checkout.orders where uid=$1 and snapshot->>'city'=$2 and group_id is null and cancelled is null
        and placed+schedule[5]*interval '1 second' <= clock_timestamp()
        order by placed desc limit 10
      )
@@ -202,7 +204,7 @@ async function suggestUsual(db: DB, u: User, extra?: Rules) {
        (array_agg((item->>'quantity')::int order by placed desc))[1] as quantity
      from recent cross join lateral jsonb_array_elements(snapshot->'items') item
      group by 1 order by count(*) desc, max(placed) desc, 1`,
-    [u.id],
+    [u.id, u.profile.city],
   );
   const rules = merge(u.rules, extra);
   const eligible = merge(rules, {
@@ -282,23 +284,23 @@ async function run(
       },
       latest_order_id: (
         await db.query(
-          "select id from checkout.orders where uid=$1 order by placed desc,id desc limit 1",
-          [uid],
+          "select id from checkout.orders where uid=$1 and snapshot->>'city'=$2 order by placed desc,id desc limit 1",
+          [uid, u.profile.city],
         )
       ).rows[0]?.id,
     };
   }
   if (t === "track_order" || t === "cancel_order") {
     const { order_id } = inputs[t].parse(raw);
-    const args = [uid, order_id];
+    const args = [uid, order_id, u.profile.city];
     if (t === "cancel_order")
       await db.query(
-        `update checkout.orders set cancelled=clock_timestamp() where uid=$1 and id=$2 and cancelled is null and clock_timestamp()<placed+schedule[3]*interval '1 second'`,
+        `update checkout.orders set cancelled=clock_timestamp() where uid=$1 and id=$2 and snapshot->>'city'=$3 and cancelled is null and clock_timestamp()<placed+schedule[3]*interval '1 second'`,
         args,
       );
     const row = (
       await db.query(
-        "select *,clock_timestamp() stamp from checkout.orders where uid=$1 and id=$2",
+        "select *,clock_timestamp() stamp from checkout.orders where uid=$1 and id=$2 and snapshot->>'city'=$3",
         args,
       )
     ).rows[0];
@@ -307,7 +309,7 @@ async function run(
     return renderOrder(row);
   }
   const source = group ? "group:" + group.id : a.context || "external";
-  const shared = group ? await groupSnapshot(db, group, a.uid) : undefined;
+  const shared = group ? await groupSnapshot(db, group, a) : undefined;
   if (group && shared) {
     check(!group.order_id, "GROUP_CLOSED");
     u.profile = shared.host.profile;
@@ -386,8 +388,8 @@ async function run(
       throw new Failure(c.issues[0]);
     }
     await db.query(
-      "update checkout.users set lines=$2,rules=$3,revision=$4 where id=$1",
-      [uid, u.lines, u.rules, u.revision],
+      "update checkout.users set lines=jsonb_set(lines,array[$5::text],$2),rules=jsonb_set(rules,array[$5::text],$3),revision=$4 where id=$1",
+      [uid, u.lines, u.rules, u.revision, u.profile.city],
     );
     if (t === "add_to_cart") {
       await invalidate();
@@ -534,8 +536,8 @@ async function run(
     );
   } else
     await db.query(
-      "update checkout.users set revision=revision+1,lines='{}',rules='{}' where id=$1",
-      [uid],
+      "update checkout.users set revision=revision+1,lines=lines-$2::text,rules=rules-$2::text where id=$1",
+      [uid, u.profile.city],
     );
   return renderOrder(order);
 }
@@ -546,7 +548,8 @@ export async function execute(
   ranks = new Map<string, number>(),
 ) {
   const x = inputs[t].parse(raw),
-    hash = permission(t, x);
+    grant = permission(t, x),
+    hash = fingerprint([a.effective_city, grant]);
   return tx(async (db) => {
     const group =
       "group_invite" in x && x.group_invite
@@ -554,10 +557,11 @@ export async function execute(
         : undefined;
     const u: User = (
       await db.query(
-        `select id,profile,version,cart_id,revision,lines,rules from checkout.users where id=$1 ${group || ["search_restaurants", "get_menu", "track_order"].includes(t) ? "" : "for update"}`,
-        [a.uid],
+        `select id,profile,version,cart_id,revision,coalesce(lines->$2::text,'{}') lines,coalesce(rules->$2::text,'{}') rules from checkout.users where id=$1 ${group || ["search_restaurants", "get_menu", "track_order"].includes(t) ? "" : "for update"}`,
+        [a.uid, a.effective_city],
       )
     ).rows[0];
+    u.profile = profileForCity(u.profile, a.effective_city);
     const token = (
       await db.query(
         "select id,uid,expires,kind,context,permit from identity.tokens where id=$1 and uid=$2 and expires>clock_timestamp() for update",
@@ -572,7 +576,7 @@ export async function execute(
       401,
     );
     if (a.kind === "delegate") {
-      check(token.permit === hash, "NOT_PERMITTED", 403);
+      check(token.permit === grant, "NOT_PERMITTED", 403);
       check(
         (
           await db.query(

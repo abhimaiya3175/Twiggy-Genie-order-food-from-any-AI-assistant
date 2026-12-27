@@ -46,14 +46,38 @@ export function requestLocation(headers: Headers) {
   return { available: !!city, city, lat, lng };
 }
 
+export type City = Profile["city"];
+
+export function effectiveCity(
+  headers: Headers,
+  saved: Pick<Profile, "lat" | "lng">,
+  allowSaved = true,
+) {
+  const observed = requestLocation(headers);
+  if (observed) return observed.city ?? null;
+  return localGeo() && allowSaved
+    ? (serviceCity(saved.lat, saved.lng) ?? null)
+    : null;
+}
+
 export function serviceAvailable(
   headers: Headers,
   saved: Pick<Profile, "lat" | "lng">,
 ) {
-  return (
-    requestLocation(headers)?.available ??
-    (localGeo() && isLocationServiceable(saved.lat, saved.lng))
-  );
+  return effectiveCity(headers, saved) !== null;
+}
+
+// Use the same city centre for delivery estimates and weather. Never persist
+// this projection over the account's saved preferences or address.
+export function profileForCity(profile: Profile, city: City | null): Profile {
+  check(city, unavailable, 403);
+  const [lat, lng] = centres[city];
+  // Older accounts used a generated address containing the signup city.
+  const address =
+    profile.address === "Demo delivery, " + profile.city
+      ? "Demo delivery"
+      : profile.address;
+  return { ...profile, city, lat, lng, address };
 }
 
 export function requireService(available: boolean) {

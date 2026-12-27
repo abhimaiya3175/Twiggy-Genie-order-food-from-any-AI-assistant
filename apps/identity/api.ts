@@ -17,7 +17,8 @@ import {
   localGeo,
   requestLocation,
   requireService,
-  serviceAvailable,
+  effectiveCity,
+  profileForCity,
 } from "../../packages/domain/location";
 
 export const maxDuration = 60;
@@ -111,7 +112,7 @@ export async function handle(
         ...b,
         lat,
         lng,
-        address: "Demo delivery, " + b.city,
+        address: "Demo delivery",
         remember_usual: false,
       });
     } else if (path === "auth/signup") {
@@ -134,7 +135,7 @@ export async function handle(
       p = validate(
         profile.parse({
           ...x.profile,
-          address: x.profile.address ?? "Demo delivery, " + city,
+          address: x.profile.address ?? "Demo delivery",
           city,
           lat: !location && localGeo() ? (x.profile.lat ?? lat) : lat,
           lng: !location && localGeo() ? (x.profile.lng ?? lng) : lng,
@@ -161,19 +162,23 @@ export async function handle(
         check(created.rowCount, "EMAIL_TAKEN");
         id = created.rows[0].id;
       }
-      const service_available = serviceAvailable(req.headers, p);
-      const { token } = await mint(
-        db,
-        id,
-        evaluate ? "eval" : "session",
-        undefined,
-        undefined,
+      const effective_city = effectiveCity(req.headers, p);
+      const service_available = !!effective_city;
+      const { token } = await mint(db, id, {
+        kind: evaluate ? "eval" : "session",
         service_available,
-      );
+      });
       return evaluate
         ? Response.json({ token })
         : ok(
-            { user_id: id, profile: p, service_available, location_verified },
+            {
+              user_id: id,
+              profile: effective_city ? profileForCity(p, effective_city) : p,
+              effective_city,
+              location_source: "detected",
+              service_available,
+              location_verified,
+            },
             hash ? 201 : 200,
             {
               "Set-Cookie": cookie(token),
@@ -226,7 +231,7 @@ export async function handle(
         ])
       ).rows[0].password,
     );
-    return ok(await tx((db) => mint(db, uid, "personal")), 201);
+    return ok(await tx((db) => mint(db, uid, { kind: "personal" })), 201);
   }
   if (route.startsWith("DELETE auth/tokens/")) {
     await pool.query(
@@ -258,38 +263,22 @@ export async function handle(
             ],
           );
           check(permitted.rowCount, "NOT_PERMITTED", 403);
-          const { city } = scoped.changes;
-          const pin =
-            city && city !== u.profile.city
-              ? { lat: centres[city][0], lng: centres[city][1] }
-              : {};
           patch = {
             expected_version: scoped.expected_version,
             ...scoped.changes,
-            ...pin,
           };
         }
         const { expected_version, ...rest } = patch;
-        if (location || !localGeo())
-          check(
-            !("lat" in rest || "lng" in rest || "city" in rest),
-            "AUTOMATIC_LOCATION",
-            403,
-          );
+        check(
+          !["city", "lat", "lng", "effective_city", "location_source"].some(
+            (key) => key in rest,
+          ),
+          "AUTOMATIC_LOCATION",
+          403,
+        );
         check(expected_version === u.version, "STALE_PROFILE");
         check(Object.keys(rest).length, "EMPTY_PATCH", 422);
-        const updated = validate(profile.parse({ ...u.profile, ...rest }));
-        if (updated.city !== u.profile.city)
-          check(
-            !(
-              await db.query(
-                "select 1 from checkout.users where id=$1 and lines<>'{}'::jsonb",
-                [uid],
-              )
-            ).rowCount,
-            "CLEAR_CART_BEFORE_CHANGING_CITY",
-          );
-        u.profile = updated;
+        u.profile = validate(profile.parse({ ...u.profile, ...rest }));
         await db.query(
           "update checkout.users set profile=$2,version=version+1,revision=revision+1 where id=$1",
           [uid, u.profile],
@@ -300,6 +289,8 @@ export async function handle(
           [uid],
         );
       }
+      if (a.effective_city)
+        u.profile = profileForCity(u.profile, a.effective_city);
       if (a.kind === "delegate") {
         const { city, diet, budget, allergens, spice_limit, tone } = u.profile;
         return ok({
@@ -317,7 +308,8 @@ export async function handle(
         version: u.version,
         service_available: a.service_available,
         location_verified,
-        location_source: location || !localGeo() ? "automatic" : "pin",
+        effective_city: a.effective_city,
+        location_source: "detected",
       });
     });
   throw new Failure("NOT_FOUND", 404);

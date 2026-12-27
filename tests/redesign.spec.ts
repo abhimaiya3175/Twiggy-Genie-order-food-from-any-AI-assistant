@@ -351,16 +351,16 @@ test("right now starter uses the city forecast and falls back to IST when unavai
   await expect(answer.locator(".dish").first()).toBeVisible();
   if (process.env.TWIGGY_WEATHER_FIXTURE) {
     await expect(answer).toContainText("19°C and rainy (OpenWeather)");
-    await button(page, "Settings").click();
-    await page.locator('select[name="city"]').selectOption("Delhi");
-    await button(page, "Save preferences").click();
+    await page.setExtraHTTPHeaders({
+      "x-twiggy-test-geo": "28.62248,77.21457",
+    });
+    await page.reload();
     await send(page, "Suggest something for this weather");
     await expect(answer).toContainText("Delhi · 33°C (Open-Meteo)");
     await expect(answer.locator(".dish").first()).toBeVisible();
   }
-  await button(page, "Settings").click();
-  await page.locator('select[name="city"]').selectOption("Mumbai");
-  await button(page, "Save preferences").click();
+  await page.setExtraHTTPHeaders({ "x-twiggy-test-geo": "19.05897,72.87822" });
+  await page.reload();
   await send(page, "What should I eat right now?");
   await expect(answer).toContainText("ideas for Mumbai");
   if (process.env.TWIGGY_WEATHER_FIXTURE)
@@ -461,6 +461,8 @@ test("search, drawer editing, changing constraints, keyboard, cross-tab invalida
     page.getByRole("heading", { name: "Sweet Corner 85" }),
   ).toBeVisible();
   const add = page
+    .locator(".dish")
+    .filter({ hasText: "₹272" })
     .getByRole("button", {
       name: /Add 1 × Mysore Masala Dosa.*Sweet Corner 85/,
     })
@@ -795,7 +797,8 @@ test("chat updates sync immediately with Settings and the same thread survives r
   await expect(page.getByLabel("Budget")).toHaveValue("300");
   await expect(page.getByLabel("Maximum spice level")).toHaveValue("2");
   await expect(page.getByLabel("Chatbot tone")).toHaveValue("concise");
-  await expect(page.locator('select[name="city"]')).toHaveValue("Pune");
+  await expect(page.locator('select[name="city"]')).toHaveCount(0);
+  await expect(page.locator(".detected-city")).toContainText("Bengaluru");
   await expect(page.locator('input[value="peanut"]')).toBeChecked();
   await page.getByLabel("Budget").fill("700");
   await button(page, "Save preferences").click();

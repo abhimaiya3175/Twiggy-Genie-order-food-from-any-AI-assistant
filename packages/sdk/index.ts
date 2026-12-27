@@ -4,10 +4,11 @@ import { endpoint, type Role } from "../config";
 import { context, trace } from "../observability";
 import { Failure, check } from "../../lib/db";
 import type { Actor } from "../../lib/auth";
-import { inputs, outputs, type Tool } from "../contracts";
+import { restaurantSchema, inputs, outputs, type Tool } from "../contracts";
 import { geoHeaders, testHeader } from "./geo-proof";
 const actor = z.object({
   service_available: z.boolean(),
+  effective_city: restaurantSchema.shape.city.nullable(),
   uid: z.uuid(),
   id: z.uuid(),
   kind: z.enum(["personal", "session", "delegate", "eval"]),

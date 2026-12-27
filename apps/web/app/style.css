@@ -250,14 +250,10 @@ select:focus,
   font-weight: 480;
   gap: 10px;
 }
-.pair,
-.address {
+.pair {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 14px;
-}
-.address {
-  grid-template-columns: minmax(135px, 1fr) 2fr;
 }
 details summary {
   list-style: none;
@@ -268,25 +264,13 @@ details summary::-webkit-details-marker {
 details[open] summary .lucide-chevron-down {
   transform: rotate(180deg);
 }
-.pin {
-  margin-top: -5px;
+.detected-city {
+  display: grid;
+  gap: 4px;
 }
-.pin summary {
-  width: fit-content;
-  min-height: 28px;
-  font-size: 13px;
-  gap: 6px;
-}
-.pin summary span,
 legend span {
   color: var(--muted);
   font-weight: 450;
-}
-.pin svg.lucide {
-  width: 15px;
-}
-.pin .pair {
-  margin: 8px 0;
 }
 .chips {
   margin-top: 9px;
@@ -678,12 +662,16 @@ nav button[aria-current="page"] {
   color: var(--green);
 }
 .city {
-  border-color: var(--edge);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--edge);
+  border-radius: 999px;
+  color: var(--green);
+  font-size: 14px;
+  font-weight: 660;
   background: var(--paper);
   padding: 8px 11px;
-}
-.city svg:last-child {
-  width: 14px;
 }
 .layout {
   display: grid;
@@ -2268,10 +2256,6 @@ dialog.sheet {
   .auth p {
     font-size: 14px;
   }
-  .address {
-    grid-template-columns: 1fr;
-    gap: 13px;
-  }
   .pair {
     gap: 10px;
   }
@@ -2304,9 +2288,6 @@ dialog.sheet {
   }
   .city svg.lucide {
     width: 15px;
-  }
-  .city svg:last-child {
-    display: none;
   }
   .head-actions > .icon {
     width: 34px;
@@ -2491,9 +2472,6 @@ dialog.sheet {
     padding-inline: 6px;
     flex: 1 1 30%;
   }
-  .settings .address {
-    grid-template-columns: 1fr;
-  }
   .token-form > .primary {
     width: 100%;
   }
@@ -2514,19 +2492,28 @@ dialog.sheet {
     padding: 4px 8px;
   }
   .head-inner .brand,
-  .head-inner .city,
   .compose-area small,
   .chat-header h2 {
     display: none;
   }
   .head-inner nav {
     padding: 0;
+    min-width: 0;
   }
   .head-inner nav button {
     flex-direction: row;
     font-size: 12px;
     min-height: 38px;
     gap: 4px;
+  }
+  @media (max-width: 560px) {
+    .head-inner {
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+    .head-inner nav {
+      order: 1;
+    }
   }
   .head-inner nav button svg {
     display: none;

@@ -1,6 +1,52 @@
 import "./guard";
 import { expect, test } from "@playwright/test";
 
+test("all five views use the detected city after a move", async ({ page }) => {
+  await page.setExtraHTTPHeaders({ "x-twiggy-test-geo": "12.96801,77.5871" });
+  await page.goto("/");
+  await page.getByLabel("Email").fill(crypto.randomUUID() + "@example.org");
+  await page.getByLabel("Password").fill(crypto.randomUUID());
+  await page.getByRole("button", { name: "Create account" }).click();
+  const badge = page.locator("header .city");
+  await expect(badge).toHaveText("Bengaluru");
+  await page.setExtraHTTPHeaders({ "x-twiggy-test-geo": "19.05897,72.87822" });
+  await page.reload();
+  await expect(badge).toHaveText("Mumbai");
+  await expect(page.locator("button.city, .city button")).toHaveCount(0);
+  await expect(page.locator(".profile-line")).toContainText("Mumbai");
+  const tab = (name: RegExp) =>
+    page.getByRole("navigation").getByRole("button", { name }).click();
+  await tab(/^Explore/);
+  await expect(
+    page.getByRole("heading", { name: "Explore Mumbai" }),
+  ).toBeVisible();
+  await expect(page.locator(".venue-option").first()).toBeVisible();
+  await tab(/^Cart/);
+  await expect(page.locator(".cart-page .basket-heading")).toContainText(
+    "Mumbai",
+  );
+  await page.getByRole("button", { name: "Start group order" }).click();
+  await expect(page.getByRole("dialog")).toContainText("restaurants in Mumbai");
+  await page.keyboard.press("Escape");
+  await tab(/^Orders/);
+  await expect(page.locator(".orders h1")).toHaveText("Orders in Mumbai");
+  await tab(/^Settings/);
+  await expect(page.locator(".detected-city strong")).toHaveText("Mumbai");
+  await expect(
+    page.getByText("Detected automatically from your location"),
+  ).toBeVisible();
+  await expect(
+    page.locator('[name="city"],[name="lat"],[name="lng"]'),
+  ).toHaveCount(0);
+  const address = page.getByLabel("Delivery address");
+  await expect(address).toBeEditable();
+  await expect(address).not.toHaveValue(/Bengaluru/);
+  await page.setExtraHTTPHeaders({ "x-twiggy-test-geo": "28.62248,77.21457" });
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(badge).toHaveText("Delhi");
+  await expect(page.locator(".profile-line")).toContainText("Delhi");
+});
+
 test("an out-of-area session can only read the service notice or log out", async ({
   page,
 }) => {

@@ -10,7 +10,10 @@ import {
 } from "../../packages/sdk";
 import { trace } from "../../packages/observability";
 import { lease } from "../../packages/database/cache";
-import { requireService } from "../../packages/domain/location";
+import {
+  requireService,
+  requestLocation,
+} from "../../packages/domain/location";
 export async function handle(req: Request, request_id: string) {
   const url = new URL(req.url),
     path = url.pathname.slice(5),
@@ -30,6 +33,11 @@ export async function handle(req: Request, request_id: string) {
   const agent = voice || path === "chat" || path.startsWith("chat/");
   const a = identity ? undefined : await authenticate(req);
   if (a) requireService(a.service_available);
+  // A stale tab may veto an operation, never select the city.
+  const expected = req.headers.get("x-twiggy-expected-city");
+  const current = a?.effective_city ?? requestLocation(req.headers)?.city;
+  if (expected && current && route !== "POST auth/logout")
+    check(expected === current, "CITY_CHANGED", 409);
   if (a?.kind === "session" && method !== "GET")
     check(req.headers.get("origin") === origin(), "ORIGIN", 403);
   if (a) await rate("api" + a.uid, 180);
