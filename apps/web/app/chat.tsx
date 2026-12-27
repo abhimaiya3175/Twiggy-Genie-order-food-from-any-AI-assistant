@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useLayoutEffect, useRef } from "react";
 import {
   Sparkles,
   CloudSun,
@@ -164,12 +164,18 @@ export function Chat({
   const menuScroll = useRef<{ top: number; turn: string; jump: number } | null>(
     null,
   );
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = composer.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = el.scrollHeight + "px";
-  }, [text]);
+    // Older browsers need a visible textarea to measure wrapped lines.
+    if (!active || !el || CSS.supports("field-sizing", "content")) return;
+    const resize = () => {
+      el.style.height = "auto";
+      el.style.height = el.scrollHeight + "px";
+    };
+    resize();
+    window.addEventListener("resize", resize);
+    return () => window.removeEventListener("resize", resize);
+  }, [active, text]);
   useEffect(() => {
     const el = area.current;
     if (!el) return;

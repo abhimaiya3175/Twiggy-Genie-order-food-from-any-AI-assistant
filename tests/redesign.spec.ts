@@ -318,6 +318,13 @@ test("invite opens through signup, friends can edit their own dishes and only th
     });
     await guest.clock.fastForward(2 * 60 * 60 * 1000 + 1000);
     await expect(guest.getByText(/invite is no longer active/)).toBeVisible();
+    // Opening an invite mounts chat while it is hidden.
+    await button(guest, "Genie chat").click();
+    const draft = guest.getByLabel("Message Genie");
+    await expect(draft).toBeVisible();
+    expect(
+      await draft.evaluate((el) => el.scrollHeight - el.clientHeight),
+    ).toBe(0);
   } finally {
     await guest.close();
   }
@@ -364,6 +371,15 @@ test("responsive preview stays visible, approval survives refresh, cancellation 
   await expect
     .poll(async () => (await textarea.boundingBox())!.height)
     .toBeGreaterThan(height);
+  await textarea.fill("Show me a few vegetarian dinner options for two");
+  await screen(page, 360);
+  await expect
+    .poll(() => textarea.evaluate((el) => el.scrollHeight - el.clientHeight))
+    .toBe(0);
+  await screen(page, 1440);
+  await expect
+    .poll(async () => (await textarea.boundingBox())!.height)
+    .toBe(height);
   await send(page, "order 8 D2114");
   const confirm = button(page, "Confirm order");
   await expect(confirm).toBeEnabled();
