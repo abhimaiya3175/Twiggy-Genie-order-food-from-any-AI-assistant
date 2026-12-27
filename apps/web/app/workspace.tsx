@@ -531,51 +531,51 @@ export default function Workspace({ hasSession }: { hasSession: boolean }) {
       location.reload();
     });
   const actions = { cancel: setCancel, busy };
+  const split = view === "Genie chat" || view === "Explore";
   const panel = (
-    <>
-      <CartPanel
-        cart={cart}
-        groupAction={
-          invite ? (
-            <button className="group-action" onClick={() => open("Cart")}>
-              <Users />
-              View group order
-            </button>
-          ) : (
-            <StartGroup
-              cart={cart}
-              busy={busy}
-              share={(token) => {
-                share(token);
-                open("Cart");
-              }}
-            />
-          )
-        }
-        edit={edit}
-        busy={busy}
-        send={view === "Cart" ? demoSend : send}
-        checkout={
-          view === "Cart"
-            ? () => {
-                if (
-                  preview?.second &&
-                  !preview.usual &&
-                  preview.cart.version === cart.version
-                )
-                  setDemo(true);
-                else demoSend("Preview", "Demo checkout");
-              }
-            : undefined
-        }
-        preview={preview}
-        review={() => {
-          open("Genie chat");
-          setJump((j) => j + 1);
-        }}
-        settings={() => open("Settings")}
-        explore={() => open("Explore")}
-      />
+    <CartPanel
+      cart={cart}
+      groupAction={
+        invite ? (
+          <button className="group-action" onClick={() => open("Cart")}>
+            <Users />
+            View group order
+          </button>
+        ) : (
+          <StartGroup
+            cart={cart}
+            busy={busy}
+            share={(token) => {
+              share(token);
+              open("Cart");
+            }}
+          />
+        )
+      }
+      edit={edit}
+      busy={busy}
+      send={view === "Cart" ? demoSend : send}
+      checkout={
+        view === "Cart"
+          ? () => {
+              if (
+                preview?.second &&
+                !preview.usual &&
+                preview.cart.version === cart.version
+              )
+                setDemo(true);
+              else demoSend("Preview", "Demo checkout");
+            }
+          : undefined
+      }
+      preview={preview}
+      review={() => {
+        open("Genie chat");
+        setJump((j) => j + 1);
+      }}
+      settings={() => open("Settings")}
+      explore={() => open("Explore")}
+    >
       {!!pending.length && (view !== "Orders" || drawer) && (
         <section className="stack live">
           <h2>
@@ -587,7 +587,7 @@ export default function Workspace({ hasSession }: { hasSession: boolean }) {
           ))}
         </section>
       )}
-    </>
+    </CartPanel>
   );
   // The cleared cart is empty immediately after checkout. Keep the order total visible.
   const count = quantity(cart);
@@ -635,23 +635,25 @@ export default function Workspace({ hasSession }: { hasSession: boolean }) {
               </button>
             ))}
           </nav>
-          <button className="city" onClick={() => open("Settings")}>
-            <MapPin />
-            {account.city}
-            <ChevronRight />
-          </button>
-          <button
-            title="Log out"
-            aria-label="Log out"
-            className="quiet icon"
-            disabled={busy}
-            onClick={() => (count ? setLogout(true) : signOut())}
-          >
-            <LogOut />
-          </button>
+          <div className="head-actions">
+            <button className="city" onClick={() => open("Settings")}>
+              <MapPin />
+              {account.city}
+              <ChevronRight />
+            </button>
+            <button
+              title="Log out"
+              aria-label="Log out"
+              className="quiet icon"
+              disabled={busy}
+              onClick={() => (count ? setLogout(true) : signOut())}
+            >
+              <LogOut />
+            </button>
+          </div>
         </div>
       </header>
-      <div className={view === "Cart" ? "layout cart-view" : "layout"}>
+      <div className={split ? "layout split" : "layout"}>
         <div className="primary-view">
           {!drawer && notice}
           <div className="chat-slot" hidden={view !== "Genie chat"}>
@@ -712,7 +714,7 @@ export default function Workspace({ hasSession }: { hasSession: boolean }) {
             </div>
           )}
         </div>
-        {view !== "Cart" && (
+        {split && (
           <aside aria-label="Cart and orders" className="stack">
             {panel}
           </aside>

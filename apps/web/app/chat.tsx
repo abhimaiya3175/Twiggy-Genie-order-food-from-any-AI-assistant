@@ -175,6 +175,10 @@ export function Chat({
     if (!el) return;
     function revealLatest() {
       if (!el?.clientHeight) return;
+      if (!turns.length) {
+        el.scrollTop = 0;
+        return;
+      }
       const pinned = menuScroll.current;
       const latest = turns.at(-1);
       if (
@@ -188,13 +192,16 @@ export function Chat({
         return;
       }
       menuScroll.current = null;
-      const target = el.querySelector(".response:last-child .picks");
+      // Start a menu at the reply heading, including wrapped text and its tool log.
+      const target = el.querySelector(
+        ".response:last-child:has(.picks) .speaker",
+      );
       if (target)
         el.scrollTop =
           target.getBoundingClientRect().top -
           el.getBoundingClientRect().top +
           el.scrollTop -
-          50;
+          8;
       else el.scrollTop = el.scrollHeight;
     }
     revealLatest();
@@ -209,7 +216,7 @@ export function Chat({
     setText("");
   };
   return (
-    <div className="chat box">
+    <div className="chat">
       <div className="chat-header">
         <div className="row">
           <h2>

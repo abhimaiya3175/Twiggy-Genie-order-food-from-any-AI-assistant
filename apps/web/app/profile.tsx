@@ -56,7 +56,52 @@ function Password({
     </label>
   );
 }
-function Fields({ profile: p }: { profile?: Account }) {
+const spiceLabels = [
+  "No spice",
+  "Very mild",
+  "Mild",
+  "Medium",
+  "Hot",
+  "Any level",
+];
+function SpiceLimit({ initial }: { initial: number }) {
+  const [level, setLevel] = useState(initial);
+  return (
+    <div className="spice-limit">
+      <label className="row">
+        Maximum spice level
+        <span aria-hidden="true">{spiceLabels[level]}</span>
+        <select
+          name="spice_limit"
+          value={level}
+          onChange={(e) => setLevel(Number(e.target.value))}
+        >
+          {spiceLabels.map((label, i) => (
+            <option key={label} value={i}>
+              {i} · {label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <div className="segments">
+        {spiceLabels.map((label, i) => (
+          <button
+            key={label}
+            type="button"
+            tabIndex={-1}
+            title={label}
+            aria-label={i + " · " + label}
+            aria-pressed={i === level}
+            onClick={() => setLevel(i)}
+          >
+            {i}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+function Fields({ profile: p, busy }: { profile?: Account; busy?: boolean }) {
   const [city, setCity] = useState(p?.city ?? "Bengaluru");
   const [lat, lng] = centres[city];
   const [dietValue, setDietValue] = useState(p?.diet ?? "veg");
@@ -119,24 +164,8 @@ function Fields({ profile: p }: { profile?: Account }) {
         </p>
       )}
       {p && (
-        <div className="pair">
-          <label>
-            Maximum spice level
-            <select name="spice_limit" defaultValue={p.spice_limit ?? 5}>
-              {[
-                "0 · No spice",
-                "1 · Very mild",
-                "2 · Mild",
-                "3 · Medium",
-                "4 · Hot",
-                "5 · Any level",
-              ].map((label, i) => (
-                <option key={i} value={i}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
+        <>
+          <SpiceLimit initial={p.spice_limit ?? 5} />
           <label>
             Chatbot tone
             <select name="tone" defaultValue={p.tone ?? "friendly"}>
@@ -145,7 +174,7 @@ function Fields({ profile: p }: { profile?: Account }) {
               <option value="foodie">Foodie</option>
             </select>
           </label>
-        </div>
+        </>
       )}
       <fieldset>
         <legend>
@@ -238,17 +267,20 @@ function Fields({ profile: p }: { profile?: Account }) {
   );
   return p ? (
     <>
-      <section className="box stack">
+      <section className="box stack dietary">
         <h2>
           <SlidersHorizontal />
-          Dietary and ordering preferences
+          Dietary &amp; ordering preferences
         </h2>
         {food}
+        <button className="primary wide" disabled={busy}>
+          Save preferences
+        </button>
       </section>
       <section className="box stack">
         <h2>
           <MapPin />
-          Location and delivery pin
+          Location &amp; delivery pin
         </h2>
         {location}
       </section>
@@ -261,6 +293,42 @@ function Fields({ profile: p }: { profile?: Account }) {
   );
 }
 type Token = { id: string; expires_at: string };
+function Endpoint() {
+  const [copied, setCopied] = useState(false);
+  const [help, setHelp] = useState(false);
+  const endpoint = location.origin + "/mcp";
+  return (
+    <div>
+      <div className="endpoint">
+        <input
+          aria-label="MCP endpoint"
+          value={endpoint}
+          readOnly
+          onFocus={(e) => e.target.select()}
+        />
+        <button
+          type="button"
+          onClick={async () => {
+            try {
+              await navigator.clipboard.writeText(endpoint);
+              setCopied(true);
+              setHelp(false);
+              setTimeout(() => setCopied(false), 2000);
+            } catch {
+              setHelp(true);
+            }
+          }}
+        >
+          {copied ? <Check /> : <Copy />}
+          <span aria-live="polite">{copied ? "Copied" : "Copy endpoint"}</span>
+        </button>
+      </div>
+      {help && (
+        <small role="status">Select the endpoint and copy it manually.</small>
+      )}
+    </div>
+  );
+}
 function AccessTokens() {
   const [tokens, setTokens] = useState<Token[]>([]),
     [issued, setIssued] = useState(""),
@@ -302,16 +370,16 @@ function AccessTokens() {
     }
   }
   return (
-    <section className="box stack">
+    <section className="box stack connections">
       <h2>
         <KeyRound />
-        MCP and assistant connections
+        MCP &amp; assistant connections
       </h2>
       <p>
-        Connect an assistant using Streamable HTTP at{" "}
-        <code>{location.origin}/mcp</code>. Personal tokens grant access to your
-        cart and simulated orders. Only share them with trusted assistants.
+        Connect a trusted assistant using Streamable HTTP. Personal tokens grant
+        access to your cart and simulated orders.
       </p>
+      <Endpoint />
       <form
         className="token-form"
         onSubmit={(e) => {
@@ -355,7 +423,7 @@ function AccessTokens() {
         </div>
       )}
       {tokens.map((t) => (
-        <div className="row" key={t.id}>
+        <div className="row token-row" key={t.id}>
           <span>
             Token · {t.id.slice(0, 8)}
             <small>
@@ -501,16 +569,13 @@ export function Settings({
     <div className="settings stack">
       <h1>Settings</h1>
       <form
-        className="stack"
+        className="preferences-form"
         onSubmit={(e) => {
           e.preventDefault();
           save(new FormData(e.currentTarget), false);
         }}
       >
-        <Fields profile={profile} key={profile.version} />
-        <button className="primary" disabled={busy}>
-          Save preferences
-        </button>
+        <Fields profile={profile} key={profile.version} busy={busy} />
       </form>
       <AccessTokens />
     </div>

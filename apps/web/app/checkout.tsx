@@ -9,6 +9,7 @@ import {
   ShoppingBag,
   ArrowRight,
   Check,
+  ChevronDown,
   ReceiptText,
   Store,
   Utensils,
@@ -125,6 +126,29 @@ export function Lines(props: LinesProps) {
     </>
   );
 }
+function Receipt({ cart }: { cart: Cart }) {
+  return (
+    <>
+      <div className="receipt">
+        <div className="row">
+          <span>Subtotal</span>
+          <span className="price">{money(cart.total)}</span>
+        </div>
+        <div className="row">
+          <span>Demo delivery</span>
+          <span>Free</span>
+        </div>
+        {cart.eta_minutes != null && (
+          <div className="row">
+            <span>Estimated delivery</span>
+            <b className="price">{cart.eta_minutes} min</b>
+          </div>
+        )}
+      </div>
+      <Total amount={cart.total} />
+    </>
+  );
+}
 function Summary({
   cart,
   busy,
@@ -140,21 +164,7 @@ function Summary({
         <ReceiptText />
         Order summary
       </h2>
-      <div className="receipt">
-        <div className="row">
-          <span>Subtotal</span>
-          <span className="price">{money(cart.total)}</span>
-        </div>
-        <div className="row">
-          <span>Demo delivery</span>
-          <span>Free</span>
-        </div>
-        <div className="row">
-          <span>Estimated delivery</span>
-          <b className="price">{cart.eta_minutes} min</b>
-        </div>
-      </div>
-      <Total amount={cart.total} />
+      <Receipt cart={cart} />
       <button
         className="primary wide"
         disabled={busy || !cart.can_preview}
@@ -268,6 +278,7 @@ export function CartPanel({
   explore,
   checkout,
   groupAction,
+  children,
 }: {
   cart: Cart;
   busy: boolean;
@@ -279,6 +290,7 @@ export function CartPanel({
   explore: () => void;
   checkout?: () => void;
   groupAction: React.ReactNode;
+  children: React.ReactNode;
 }) {
   const r = cart.constraints;
   const rules = [
@@ -300,109 +312,146 @@ export function CartPanel({
               Your cart
             </h2>
             <span className="badge">
-              {count} {count === 1 ? "item" : "items"}
+              {count} <span>{count === 1 ? "item" : "items"}</span>
             </span>
           </div>
           {groupAction}
         </div>
-        {(!!count || !!rules.length) && (
-          <div className="basket-venue row">
-            {cart.restaurant_name && (
-              <p className="restaurant">
-                <Store />
-                {cart.restaurant_name}
-              </p>
-            )}
-            <button
-              className="quiet clear-cart"
-              disabled={busy}
-              onClick={() => send("Clear cart")}
-            >
-              Clear cart
-            </button>
-          </div>
-        )}
-        {rules.length > 0 && (
-          <div className="limits">
-            <small>Cart preferences</small>
-            <div className="traits">
-              {rules.map((x) => (
-                <span className="badge" key={x}>
-                  {x}
-                </span>
-              ))}
+        <div className="basket-body">
+          {(!!count || !!rules.length) && (
+            <div className="basket-venue row">
+              {cart.restaurant_name && (
+                <p className="restaurant">
+                  <Store />
+                  {cart.restaurant_name}
+                </p>
+              )}
+              <button
+                className="quiet clear-cart"
+                disabled={busy}
+                onClick={() => send("Clear cart")}
+              >
+                Clear cart
+              </button>
             </div>
-          </div>
-        )}
-        {count ? (
-          <>
-            <CartItems cart={cart} edit={edit} busy={busy} />
-            {!checkout && <Total amount={cart.total} />}
-          </>
-        ) : (
-          <div className="empty">
-            <span>
-              <ShoppingBag />
-            </span>
-            <strong>Your cart is empty</strong>
-            <p>Your picks will appear here.</p>
-            <button className="primary" onClick={explore}>
-              Explore restaurants <ArrowRight />
-            </button>
-          </div>
-        )}
-        {cart.issues.map((code) => (
-          <p role="alert" key={code}>
-            {code === "BUDGET_EXCEEDED"
-              ? money(cart.total - cart.budget) +
-                " over your " +
-                money(cart.budget) +
-                " limit. Reduce the quantity or review your budget."
-              : explain(code)}
-          </p>
-        ))}
-        {cart.issues.length === 1 &&
-          cart.issues[0] === "BUDGET_EXCEEDED" &&
-          cart.total <= (r?.max_total ?? 100000) && (
-            <button
-              disabled={busy}
-              onClick={() => send("Preview", "Review budget options")}
-            >
-              View budget options in chat
-            </button>
           )}
-        {!!cart.issues.length && (
-          <button onClick={settings}>Edit preferences</button>
-        )}
+          {rules.length > 0 && (
+            <div className="limits">
+              <small>Cart preferences</small>
+              <div className="traits">
+                {rules.map((x) => (
+                  <span className="badge" key={x}>
+                    {x}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+          {count ? (
+            <CartItems cart={cart} edit={edit} busy={busy} />
+          ) : (
+            <div className="empty">
+              <span>
+                <ShoppingBag />
+              </span>
+              <strong>Your cart is empty</strong>
+              <p>Your picks will appear here.</p>
+              <button className="primary" onClick={explore}>
+                Explore restaurants <ArrowRight />
+              </button>
+            </div>
+          )}
+          {cart.issues.map((code) => (
+            <p role="alert" key={code}>
+              {code === "BUDGET_EXCEEDED"
+                ? money(cart.total - cart.budget) +
+                  " over your " +
+                  money(cart.budget) +
+                  " limit. Reduce the quantity or review your budget."
+                : explain(code)}
+            </p>
+          ))}
+          {cart.issues.length === 1 &&
+            cart.issues[0] === "BUDGET_EXCEEDED" &&
+            cart.total <= (r?.max_total ?? 100000) && (
+              <button
+                disabled={busy}
+                onClick={() => send("Preview", "Review budget options")}
+              >
+                View budget options in chat
+              </button>
+            )}
+          {!!cart.issues.length && (
+            <button onClick={settings}>Edit preferences</button>
+          )}
+          {!checkout && children}
+        </div>
         {!checkout && (!!count || preview) && (
-          <button
-            className={"primary wide" + (preview?.second ? " amber" : "")}
-            disabled={busy || (!preview && !cart.can_preview)}
-            onClick={preview ? review : () => send("Preview", "Review order")}
-          >
-            {preview?.second
-              ? "Second approval pending"
-              : preview
-                ? "View confirmation"
-                : "Review order"}
-            <ArrowRight />
-          </button>
+          <div className="basket-footer">
+            {!!count && <Receipt cart={cart} />}
+            <button
+              className={"primary wide" + (preview?.second ? " amber" : "")}
+              disabled={busy || (!preview && !cart.can_preview)}
+              onClick={preview ? review : () => send("Preview", "Review order")}
+            >
+              {preview?.second
+                ? "Second approval pending"
+                : preview
+                  ? "View confirmation"
+                  : "Review order"}
+              <ArrowRight />
+            </button>
+          </div>
         )}
       </section>
       {checkout && !!count && (
         <Summary cart={cart} busy={busy} checkout={checkout} />
       )}
+      {checkout && children}
     </>
   );
 }
 export type OrderActions = { cancel: (o: Order) => void; busy: boolean };
+const stages = [
+  "PLACED",
+  "ACCEPTED",
+  "PREPARING",
+  "OUT_FOR_DELIVERY",
+  "DELIVERED",
+] as const;
+function OrderProgress({ status }: Pick<Order, "status">) {
+  const step = stages.findIndex((s) => s === status);
+  return (
+    <div className="order-track">
+      <progress
+        aria-label="Order progress"
+        aria-valuetext={
+          statuses[status] + ", step " + (step + 1) + " of " + stages.length
+        }
+        max={stages.length - 1}
+        value={step}
+      />
+      <ol aria-hidden="true">
+        {stages.map((s, i) => (
+          <li
+            key={s}
+            className={i < step ? "complete" : i === step ? "current" : ""}
+          >
+            <span>{i < step && <Check />}</span>
+            {statuses[s]}
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}
 export function OrderCard({
   order: o,
   cancel,
   busy,
 }: { order: Order } & OrderActions) {
   return (
-    <article className="box order">
+    <article className={active(o) ? "box order" : "box order past"}>
       <div className="row">
         <strong>{o.restaurant_name}</strong>
         <strong className="price">{money(o.total)}</strong>
@@ -423,27 +472,27 @@ export function OrderCard({
         {active(o) ? <Clock3 /> : o.status === "DELIVERED" ? <Check /> : null}
         {statuses[o.status]}
       </span>
-      {active(o) && (
-        <progress
-          aria-label="Order progress"
-          max={5}
-          value={o.history.length}
-        />
-      )}
-      <details>
-        <summary>Order timeline</summary>
-        {o.history.map((x) => (
-          <small className="row" key={x.seq}>
-            {statuses[x.status]}
-            <time>{new Date(x.effective_at).toLocaleTimeString("en-IN")}</time>
-          </small>
-        ))}
-      </details>
-      {o.cancellable && (
-        <button className="danger" disabled={busy} onClick={() => cancel(o)}>
-          Cancel order
-        </button>
-      )}
+      {active(o) && <OrderProgress status={o.status} />}
+      <div className="order-actions">
+        <details>
+          <summary>
+            Order timeline <ChevronDown />
+          </summary>
+          {o.history.map((x) => (
+            <small className="row" key={x.seq}>
+              {statuses[x.status]}
+              <time>
+                {new Date(x.effective_at).toLocaleTimeString("en-IN")}
+              </time>
+            </small>
+          ))}
+        </details>
+        {o.cancellable && (
+          <button className="danger" disabled={busy} onClick={() => cancel(o)}>
+            Cancel order
+          </button>
+        )}
+      </div>
     </article>
   );
 }
@@ -454,7 +503,7 @@ export function Orders({
   const current = orders.filter(active),
     recent = orders.filter((o) => !active(o));
   return (
-    <div className="stack">
+    <div className="stack orders">
       <h1>Orders</h1>
       {!orders.length && (
         <div className="box empty">
@@ -465,27 +514,29 @@ export function Orders({
           <p>Confirmed orders will appear here.</p>
         </div>
       )}
-      {current.length > 0 && (
-        <>
-          <h2>
-            <Clock3 />
-            Active orders
-          </h2>
-          {current.map((o) => (
-            <OrderCard key={o.order_id} order={o} {...actions} />
-          ))}
-        </>
-      )}
-      {recent.length > 0 && (
-        <>
-          <h2>
-            <ReceiptText />
-            Recent orders
-          </h2>
-          {recent.map((o) => (
-            <OrderCard key={o.order_id} order={o} {...actions} />
-          ))}
-        </>
+      {!!orders.length && (
+        <div className="order-columns">
+          <section className="stack">
+            <h2>
+              <Clock3 />
+              Active orders
+            </h2>
+            {!current.length && <p className="box">No active orders.</p>}
+            {current.map((o) => (
+              <OrderCard key={o.order_id} order={o} {...actions} />
+            ))}
+          </section>
+          <section className="stack">
+            <h2>
+              <ReceiptText />
+              Recent orders
+            </h2>
+            {!recent.length && <p className="box">No past orders yet.</p>}
+            {recent.map((o) => (
+              <OrderCard key={o.order_id} order={o} {...actions} />
+            ))}
+          </section>
+        </div>
       )}
     </div>
   );

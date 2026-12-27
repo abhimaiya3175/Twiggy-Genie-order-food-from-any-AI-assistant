@@ -6,8 +6,16 @@ import {
   Search,
   Clock3,
   Store,
-  ChevronRight,
+  ArrowRight,
   ArrowLeft,
+  CookingPot,
+  Fish,
+  IceCreamBowl,
+  Salad,
+  Sandwich,
+  Soup,
+  Utensils,
+  ChefHat,
   Flame,
   Leaf,
   Check,
@@ -38,8 +46,8 @@ export function DishCard({
     <div className="dish">
       <div>
         <small className="venue">{restaurant}</small>
-        <h3>{d.name}</h3>
-        <div className="traits">
+        <div className="dish-title">
+          <h3>{d.name}</h3>
           <span className={"diet " + d.veg_type}>
             {d.veg_type === "veg"
               ? "Veg"
@@ -47,6 +55,8 @@ export function DishCard({
                 ? "Egg"
                 : "Non-veg"}
           </span>
+        </div>
+        <div className="traits">
           {d.jain_friendly && <span>Jain</span>}
           <span>
             <Flame />
@@ -64,7 +74,14 @@ export function DishCard({
         </small>
       </div>
       <div className="dish-add">
-        <strong className="price">{money(d.price * servings)}</strong>
+        <div className="dish-price">
+          <strong className="price">{money(d.price * servings)}</strong>
+          {!!count && (
+            <small className="cart-quantity" aria-live="polite">
+              {inChat ? "In cart: " + count : count + " in cart"}
+            </small>
+          )}
+        </div>
         {inChat && !replacement && (
           <div
             className="stepper"
@@ -104,7 +121,7 @@ export function DishCard({
           }
           onClick={() => add(servings)}
         >
-          {!replacement && <Plus />}
+          {!replacement && !inChat && <Plus />}
           {replacement
             ? "Replace dish"
             : inChat
@@ -115,33 +132,53 @@ export function DishCard({
                 ? servings + " ×"
                 : "Add"}
         </button>
-        {!!count && (
-          <small className="cart-quantity" aria-live="polite">
-            {inChat ? "In cart: " + count : count + " in cart"}
-          </small>
-        )}
       </div>
     </div>
   );
 }
 type Venue = Result<"search_restaurants">["restaurants"][number];
-function VenueDetails({ venue: r }: { venue: Venue }) {
+const cuisines: Record<string, typeof Store> = {
+  "South Indian": Utensils,
+  "North Indian": ChefHat,
+  "Street Food": Sandwich,
+  Chinese: Soup,
+  Biryani: CookingPot,
+  Healthy: Salad,
+  Desserts: IceCreamBowl,
+  Seafood: Fish,
+};
+function VenueDetails({
+  venue: r,
+  heading = false,
+}: {
+  venue: Venue;
+  heading?: boolean;
+}) {
+  const Icon = cuisines[r.cuisine] ?? Store;
   const eta = Math.min(...r.matches.map((d) => d.eta_minutes));
   return (
-    <span className="traits">
-      <span>{r.cuisine}</span>
-      <span>
-        <Star aria-hidden />
-        {r.rating.toFixed(1)}
+    <>
+      <span className="store-icon">
+        <Icon />
       </span>
-      {Number.isFinite(eta) && (
+      {heading ? <h1>{r.name}</h1> : <strong>{r.name}</strong>}
+      <span className={"badge" + (r.is_open ? "" : " closed")}>
+        {r.is_open ? "Open" : "Closed"}
+      </span>
+      <span className="cuisine">{r.cuisine}</span>
+      <span className="traits">
         <span>
-          <Clock3 aria-hidden />
-          From {eta} min
+          <Star aria-hidden />
+          {r.rating.toFixed(1)}
         </span>
-      )}
-      <span className="badge">{r.is_open ? "Open" : "Closed"}</span>
-    </span>
+        {Number.isFinite(eta) && (
+          <span>
+            <Clock3 aria-hidden />
+            From {eta} min
+          </span>
+        )}
+      </span>
+    </>
   );
 }
 
@@ -210,7 +247,7 @@ function Menu({
       </p>
     );
   return (
-    <section className="box venue-card" aria-label={venue.name + " menu"}>
+    <section className="venue-card" aria-label={venue.name + " menu"}>
       <h2>
         Available dishes <span className="badge">{menu.dishes.length}</span>
       </h2>
@@ -221,16 +258,20 @@ function Menu({
           food from {venue.name}.
         </p>
       )}
-      {menu.dishes.map((d) => (
-        <DishCard
-          key={d.dish_id}
-          dish={d}
-          restaurant={menu.restaurant.name}
-          disabled={busy || other}
-          count={cart.items.find((x) => x.dish.dish_id === d.dish_id)?.quantity}
-          add={() => edit(d, 1, true)}
-        />
-      ))}
+      <div className="menu-grid">
+        {menu.dishes.map((d) => (
+          <DishCard
+            key={d.dish_id}
+            dish={d}
+            restaurant={menu.restaurant.name}
+            disabled={busy || other}
+            count={
+              cart.items.find((x) => x.dish.dish_id === d.dish_id)?.quantity
+            }
+            add={() => edit(d, 1, true)}
+          />
+        ))}
+      </div>
     </section>
   );
 }
@@ -318,8 +359,9 @@ export function Explore({
             <ArrowLeft />
             Back to restaurants
           </button>
-          <h1>{selected.name}</h1>
-          <VenueDetails venue={selected} />
+          <div className="venue-info">
+            <VenueDetails venue={selected} heading />
+          </div>
         </div>
       ) : (
         <div>
@@ -338,9 +380,7 @@ export function Explore({
                 : "Search dishes or exact restaurant name"
             }
             maxLength={100}
-            placeholder={
-              selected ? "Search this menu" : "Dish or exact restaurant name"
-            }
+            placeholder={selected ? "Search this menu" : "Dish or restaurant"}
             value={filters.query}
             onChange={(e) => update({ query: e.target.value })}
           />
@@ -424,16 +464,12 @@ export function Explore({
                 select(r);
               }}
             >
-              <span className="store-icon">
-                <Store />
-              </span>
               <span className="venue-info">
-                <strong>{r.name}</strong>
                 <VenueDetails venue={r} />
-              </span>
-              <span className="view-menu">
-                <span>View menu</span>
-                <ChevronRight />
+                <span className="view-menu">
+                  <span>View menu</span>
+                  <ArrowRight />
+                </span>
               </span>
             </button>
           ))
