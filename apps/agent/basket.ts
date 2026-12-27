@@ -1,6 +1,54 @@
 import { norm, type Dish, type Result } from "../../lib/schema";
 import { quantity } from "./planner";
 
+const allItems =
+  /^(?:everything|all|all of them|all (?:the |my )?(?:items|dishes|cart items))$/;
+
+export function cartRemoval(message: string, removalVersion?: number) {
+  const text = message
+    .replace(/[.!?]+$/, "")
+    .replace(/^(?:(?:can|could|would) you|i want to) /, "")
+    .trim();
+  if (removalVersion !== undefined && allItems.test(text))
+    return { action: "clear" as const, expectedVersion: removalVersion };
+  const command = text.match(/^(remove|delete|clear|empty)(?: (.*))?$/);
+  if (!command) return;
+  const [, verb, object = ""] = command;
+  if (/^(?:my |the )?(?:entire |whole )?cart$/.test(object))
+    return { action: "clear" as const };
+  const target = object
+    .replace(/ (?:from|in) (?:my |the )?cart$/, "")
+    .replace(/^the /, "");
+  if (allItems.test(target)) return { action: "clear" as const };
+  if (verb === "remove" || verb === "delete")
+    return { action: "remove" as const, target };
+}
+
+export function removalDish(dishes: Dish[], target: string) {
+  if (/^(?:it|that|this|dish|item)$/.test(target))
+    return dishes.length === 1 ? dishes[0] : undefined;
+  const ordinal = target.match(
+    /^(first|second|third|1st|2nd|3rd|last)(?: one| item| dish)?$/,
+  )?.[1];
+  if (ordinal === "last") return dishes.at(-1);
+  if (ordinal) {
+    const positions = ["first", "second", "third", "1st", "2nd", "3rd"];
+    return dishes[positions.indexOf(ordinal) % 3];
+  }
+
+  const exact = dishes.filter(
+    (d) => norm(d.dish_id) === target || norm(d.name) === target,
+  );
+  if (exact.length) return exact.length === 1 ? exact[0] : undefined;
+  // Never drop a size qualifier or guess between similar cart lines.
+  if (!target || target.includes("(")) return;
+  const phrase = " " + key(target) + " ";
+  const matches = dishes.filter((d) =>
+    (" " + key(d.name) + " ").includes(phrase),
+  );
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
 // Only explicit lists of named dishes qualify. A partial match never creates a partial order.
 export function itemList(message: string) {
   const body = message.match(

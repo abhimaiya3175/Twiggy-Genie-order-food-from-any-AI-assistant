@@ -270,6 +270,8 @@ export function Review({
 export function CartPanel({
   cart,
   busy,
+  clearing,
+  clearCart,
   edit,
   send,
   preview,
@@ -282,6 +284,8 @@ export function CartPanel({
 }: {
   cart: Cart;
   busy: boolean;
+  clearing: boolean;
+  clearCart: () => void;
   edit: Edit;
   send: Send;
   preview?: Preview;
@@ -329,9 +333,9 @@ export function CartPanel({
               <button
                 className="quiet clear-cart"
                 disabled={busy}
-                onClick={() => send("Clear cart")}
+                onClick={clearCart}
               >
-                Clear cart
+                {clearing ? "Clearing…" : "Clear cart"}
               </button>
             </div>
           )}

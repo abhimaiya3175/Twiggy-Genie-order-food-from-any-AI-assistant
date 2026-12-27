@@ -505,6 +505,37 @@ test("search, drawer editing, changing constraints, keyboard, cross-tab invalida
   );
 });
 
+test("chat clears all lines and the cart button still works when chat is down", async ({
+  page,
+}) => {
+  await screen(page, 1440);
+  const paths = await signup(page);
+  const tab = page.locator("nav button").filter({ hasText: "Cart" });
+  await send(page, "Add 2 D2114 and 1 D2102");
+  await expect(tab).toContainText("3");
+  await send(page, "remove everything from my cart");
+  await expect(tab).toContainText("0");
+  await expect(page.locator("aside")).toContainText("Your cart is empty");
+  await expect(button(page, "Confirm order")).toHaveCount(0);
+
+  await send(page, "Add D2114");
+  await expect(tab).toContainText("1");
+  await send(page, "clear cart");
+  await expect(tab).toContainText("0");
+  await send(page, "Add D2114");
+  await expect(tab).toContainText("1");
+  await tab.click();
+  await page.route("**/api/chat", (route) => route.abort());
+  paths.length = 0;
+  await button(page, "Clear cart").click();
+  await expect(page.locator(".cart-page")).toContainText("Your cart is empty");
+  expect(paths).toContain("/api/cart/items");
+  expect(paths).not.toContain("/api/chat");
+  await page.reload();
+  await expect(tab).toContainText("0");
+  await expect(button(page, "Confirm order")).toHaveCount(0);
+});
+
 test("a failed chat request restores the cart without placing an order", async ({
   page,
 }) => {

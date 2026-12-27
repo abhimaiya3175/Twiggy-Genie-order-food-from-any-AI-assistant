@@ -2,6 +2,7 @@ import { it, expect } from "vitest";
 import { exclusions, distance, merge, issue } from "../lib/policy";
 import { renderOrder } from "../lib/commerce";
 import type { Dish } from "../lib/schema";
+import { cartRemoval } from "../apps/agent/basket";
 it("intersects restrictions", () => {
   expect(exclusions(["nuts", "milks", "prawns"])).toEqual([
     "dairy",
@@ -46,6 +47,25 @@ import {
   mealNow,
   quantity,
 } from "../lib/planner";
+it("requires an explicit whole-cart request to clear without a pending removal", () => {
+  for (const message of [
+    "Clear cart",
+    "Empty my cart!",
+    "Can you remove all the dishes from my cart?",
+    "Delete all items",
+    "Mera cart khali kar do",
+  ])
+    expect(cartRemoval(normalizeRequest(message))).toEqual({ action: "clear" });
+  for (const message of [
+    "all dishes",
+    "show all items in my cart",
+    "don't remove everything from my cart",
+    "remove everything except the dosa",
+    "remove all dosas",
+    "remove my budget limit",
+  ])
+    expect(cartRemoval(normalizeRequest(message))?.action).not.toBe("clear");
+});
 it("parses explicit exclusions, strict prices and ETA without interpreting egg as an allergy", () => {
   expect(
     constraints("something spicy under ₹300 in 30 minutes, no nuts"),

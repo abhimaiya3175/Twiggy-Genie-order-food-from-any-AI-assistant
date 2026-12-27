@@ -123,6 +123,7 @@ export default function Workspace({ hasSession }: { hasSession: boolean }) {
     [demo, setDemo] = useState(false),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
+    [clearing, setClearing] = useState(false),
     [streaming, setStreaming] = useState(false);
   const [chat, setChat] = useState<string>(),
     [turns, setTurns] = useState<Turn[]>([]),
@@ -454,6 +455,40 @@ export default function Workspace({ hasSession }: { hasSession: boolean }) {
       }
     });
   }
+  function updateCart(
+    change:
+      | { action: "clear" }
+      | {
+          action: "add" | "set" | "remove";
+          dish_id: string;
+          quantity?: number;
+        },
+  ) {
+    void run(async () => {
+      const clearing = change.action === "clear";
+      const id = crypto.randomUUID();
+      if (clearing) setClearing(true);
+      try {
+        invalidate();
+        const updated = await api<Cart>("cart/items", {
+          ...change,
+          expected_version: version,
+          idempotency_key: id,
+        });
+        setCart(updated);
+        channel.current?.postMessage("refresh");
+        if (clearing) {
+          setDrawer(false);
+          setTurns((old) => [
+            ...old,
+            { ...fresh(id), system: true, reply: "Cart cleared." },
+          ]);
+        }
+      } finally {
+        if (clearing) setClearing(false);
+      }
+    });
+  }
   const edit: Edit = (dish, n, add = false) => {
     const current =
       cart?.items.find((line) => line.dish.dish_id === dish.dish_id)
@@ -472,17 +507,10 @@ export default function Workspace({ hasSession }: { hasSession: boolean }) {
       );
       return;
     }
-    void run(async () => {
-      invalidate();
-      const c = await api<Cart>("cart/items", {
-        action: add ? "add" : n ? "set" : "remove",
-        dish_id: dish.dish_id,
-        quantity: n || undefined,
-        expected_version: version,
-        idempotency_key: crypto.randomUUID(),
-      });
-      setCart(c);
-      channel.current?.postMessage("refresh");
+    updateCart({
+      action: add ? "add" : n ? "set" : "remove",
+      dish_id: dish.dish_id,
+      quantity: n || undefined,
     });
   };
   if (!checked)
@@ -535,6 +563,8 @@ export default function Workspace({ hasSession }: { hasSession: boolean }) {
   const panel = (
     <CartPanel
       cart={cart}
+      clearing={clearing}
+      clearCart={() => updateCart({ action: "clear" })}
       groupAction={
         invite ? (
           <button className="group-action" onClick={() => open("Cart")}>

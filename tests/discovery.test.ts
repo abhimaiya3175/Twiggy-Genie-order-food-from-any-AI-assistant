@@ -134,6 +134,52 @@ it("resolves a single multi-dish prompt to one atomic cart edit and one preview"
     added.preview.total,
   );
 }, 20000);
+it("clears every serving in one chat edit and invalidates the previous preview", async () => {
+  const token = await user(5000);
+  const ask = conversation(token);
+  const added = await ask("Add 2 D2114 and 1 D2102");
+  expect(added.preview.cart.items).toHaveLength(2);
+  const cleared = await ask("remove everything from my cart");
+  expect(cleared.tools).toEqual(["view_cart", "add_to_cart"]);
+  expect(cleared.cart).toMatchObject({ items: [], total: 0 });
+  expect(cleared.preview).toBeUndefined();
+  expect((await ask("yes", added.preview.preview_ref)).order).toBeUndefined();
+  expect((await request("cart", token)).data.items).toEqual([]);
+}, 20000);
+it("resolves exact dish names and accepts 'all dishes' after an ambiguous removal", async () => {
+  const token = await user(5000);
+  const ask = conversation(token);
+  const added = await ask("Add D2101 and D2114");
+  expect(added.preview.cart.items).toHaveLength(2);
+  const one = await ask("Please delete the Masala Dosa from my cart.");
+  expect(one.preview.cart.items).toMatchObject([
+    { dish: { dish_id: "D2114" } },
+  ]);
+  await ask("add D2101");
+  const ambiguous = await ask("remove dosa");
+  expect(ambiguous.tools).toEqual(["view_cart"]);
+  expect(ambiguous.cart.items).toHaveLength(2);
+  const all = await ask("all dishes");
+  expect(all.tools).toEqual(["view_cart", "add_to_cart"]);
+  expect(all.cart.items).toEqual([]);
+}, 20000);
+it("expires a removal clarification when the cart changes or the next turn passes", async () => {
+  const token = await user(5000);
+  const ask = conversation(token);
+  await ask("Add D2101 and D2114");
+  await ask("remove dosa");
+  const updated = await request("cart/items", token, { dish_id: "D2102" });
+  expect(updated.data.items).toHaveLength(3);
+  const stale = await ask("all dishes");
+  expect(stale.notice.code).toBe("STALE_CART");
+  expect(stale.tools).toEqual(["view_cart"]);
+  await ask("remove dosa");
+  await ask("show cart");
+  expect((await ask("all dishes")).tools).not.toContain("add_to_cart");
+  expect((await request("cart", token)).data.version).toBe(
+    updated.data.version,
+  );
+}, 20000);
 it("quotes a failed add, retries at the exact one-order cap and expires it after placement", async () => {
   const token = await user(299);
   const ask = conversation(token);

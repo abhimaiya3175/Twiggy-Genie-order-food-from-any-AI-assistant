@@ -18,7 +18,7 @@ import {
 import { orchestrate, type TurnResult, type Route } from "./graph";
 import { wantsContext, localContext, contextualPicks } from "./context";
 import { combine, discover, focusOn, present, type Focus } from "./discovery";
-import { itemList, resolveItems } from "./basket";
+import { cartRemoval, itemList, removalDish, resolveItems } from "./basket";
 import {
   hinglishPicks,
   hinglishStatus,
@@ -68,6 +68,7 @@ type State = {
   choiceVersion?: number;
   choiceTurn?: string;
   budgetQuestion?: number;
+  removalVersion?: number;
   offer?: {
     total: number;
     budget: number;
@@ -273,6 +274,8 @@ export async function chat(actor: Actor, raw: unknown) {
     };
     const hi = isHinglish(x.message);
     const normalized = normalizeRequest(x.message);
+    const removal = cartRemoval(normalized, state.removalVersion);
+    delete state.removalVersion;
     const preview = async (
       version: number,
       extra?: Rules,
@@ -646,7 +649,9 @@ export async function chat(actor: Actor, raw: unknown) {
         delete state.choiceTurn;
         delete state.replace;
       }
-      if (s === "clear cart") {
+      if (removal?.action === "clear") {
+        if (removal.expectedVersion !== undefined)
+          check(removal.expectedVersion === c.version, "STALE_CART");
         await call("add_to_cart", { ...write, action: "clear" });
         delete state.choices;
         delete state.focus;
@@ -675,24 +680,20 @@ export async function chat(actor: Actor, raw: unknown) {
           return updated.items.length ? updated.version : null;
         },
       });
-      const remove = s.match(
-        /^remove (?:the )?(first|second|third|1st|2nd|3rd|last)(?: one| item| dish)?[.!]*$/,
-      )?.[1];
-      if (remove) {
-        const pos =
-          remove === "last"
-            ? c.items.length - 1
-            : ["first", "second", "third", "1st", "2nd", "3rd"].indexOf(
-                remove,
-              ) % 3;
-        const line = c.items[pos];
-        if (!line)
+      if (removal?.action === "remove") {
+        const dish = removalDish(
+          c.items.map((i) => i.dish),
+          removal.target,
+        );
+        if (!dish) {
+          if (c.items.length) state.removalVersion = c.version;
           return hi
             ? "Cart se kaunsi dish hataun?"
             : "Which cart item should I remove?";
+        }
         return edit({
           action: "remove",
-          dish_id: line.dish.dish_id,
+          dish_id: dish.dish_id,
           constraints: undefined,
         });
       }
@@ -752,8 +753,7 @@ export async function chat(actor: Actor, raw: unknown) {
         return "Which dish should I replace, and should I look for a milder option?";
       if (
         route === "request" &&
-        (followup ||
-          /\b(make (it|that)|swap|replace|remove|less spicy)\b/.test(s))
+        (followup || /\b(make (it|that)|swap|replace|less spicy)\b/.test(s))
       ) {
         const target = c.items.filter(
           (i) =>
@@ -772,14 +772,12 @@ export async function chat(actor: Actor, raw: unknown) {
               : null;
         if (
           !line ||
-          (/^(swap|replace|remove) /.test(s) &&
+          (/^(swap|replace) /.test(s) &&
             !target.length &&
-            !/^(swap|replace|remove) (it|that|this|the dish)\b/.test(s))
+            !/^(swap|replace) (it|that|this|the dish)\b/.test(s))
         )
           return "Which dish should I change?";
         const dish_id = line.dish.dish_id;
-        if (s.startsWith("remove"))
-          return edit({ action: "remove", dish_id, constraints: undefined });
         if (/less spicy/.test(s)) {
           if (!line.dish.spice_level)
             return "This is already at the lowest spice level. Would you like another dish?";
@@ -1023,7 +1021,7 @@ export async function chat(actor: Actor, raw: unknown) {
                   ? "preferences"
                   : /^(track|status)/.test(s)
                     ? "track"
-                    : isAdvice(s)
+                    : !removal && isAdvice(s)
                       ? "advice"
                       : "request",
           },
