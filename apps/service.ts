@@ -130,7 +130,9 @@ async function serve(role: Role, port: number, address: string) {
           const headers = new Headers();
           for (const [k, v] of Object.entries(req.headers))
             if (typeof v === "string") headers.set(k, v);
-          trustProxyLocation(headers);
+          const geoStatus = trustProxyLocation(headers);
+          if (req.method === "GET" && req.url === "/api/health")
+            reply.header("x-twiggy-geo-status", geoStatus);
           const request = new Request("http://gateway" + req.url, {
             method: req.method,
             headers,

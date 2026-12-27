@@ -3,6 +3,7 @@ import type { Profile, Result, Tool, Dish } from "../../../packages/contracts";
 export type Account = Profile & {
   version: number;
   service_available: boolean;
+  location_verified: boolean;
   location_source: "automatic" | "pin";
 };
 export const locationError = "SERVICE_UNAVAILABLE_IN_LOCATION";

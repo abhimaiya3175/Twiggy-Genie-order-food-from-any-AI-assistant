@@ -50,6 +50,7 @@ export async function handle(
   trusted(req);
   checkLocationRoute(req);
   const location = requestLocation(req.headers);
+  const location_verified = location ? location.lat !== undefined : localGeo();
   if (route === "GET cron/cleanup") {
     check(
       process.env.CRON_SECRET &&
@@ -171,9 +172,13 @@ export async function handle(
       );
       return evaluate
         ? Response.json({ token })
-        : ok({ user_id: id, profile: p, service_available }, hash ? 201 : 200, {
-            "Set-Cookie": cookie(token),
-          });
+        : ok(
+            { user_id: id, profile: p, service_available, location_verified },
+            hash ? 201 : 200,
+            {
+              "Set-Cookie": cookie(token),
+            },
+          );
     });
   }
   const a =
@@ -311,6 +316,7 @@ export async function handle(
         ...u.profile,
         version: u.version,
         service_available: a.service_available,
+        location_verified,
         location_source: location || !localGeo() ? "automatic" : "pin",
       });
     });

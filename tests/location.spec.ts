@@ -59,6 +59,15 @@ test("an out-of-area session can only read the service notice or log out", async
   await credentials();
   await button("Log in").click();
   await verifyLock();
+  await page.setExtraHTTPHeaders({ "x-vercel-ip-city": "Bengaluru" });
+  await page.reload();
+  await expect(
+    page.getByRole("heading", { name: "We couldn’t verify your location" }),
+  ).toBeVisible();
+  await expect(
+    page.locator("nav, aside, .mobile-bar, input, textarea, select"),
+  ).toHaveCount(0);
+  await page.setExtraHTTPHeaders({ "x-twiggy-test-geo": "13.3409,74.7421" });
   await page.reload();
   await verifyLock();
   await page.locator(".location-body .primary").click();
@@ -67,6 +76,7 @@ test("an out-of-area session can only read the service notice or log out", async
     "POST /api/auth/signup",
     "POST /api/auth/logout",
     "POST /api/auth/login",
+    "GET /api/profile",
     "GET /api/profile",
     "POST /api/auth/logout",
   ]);

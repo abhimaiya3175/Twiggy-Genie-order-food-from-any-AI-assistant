@@ -122,7 +122,7 @@ export default function Workspace({
   automaticLocation: boolean;
 }) {
   const [checked, setChecked] = useState(!hasSession),
-    [outside, setOutside] = useState(false),
+    [outside, setOutside] = useState<"outside" | "unverified">(),
     [account, setAccount] = useState<Account>(),
     [cart, setCart] = useState<Cart>(),
     [orders, setOrders] = useState<Order[]>([]);
@@ -199,7 +199,9 @@ export default function Workspace({
     const profile = await api<Account>("profile", undefined, "GET", signal);
     if (signal?.aborted) return;
     if (!profile.service_available) {
-      setOutside(true);
+      setOutside(
+        profile.location_verified === false ? "unverified" : "outside",
+      );
       return;
     }
     const [c, o] = await Promise.all([api<Cart>("cart"), recent()]);
@@ -246,7 +248,7 @@ export default function Workspace({
   }
   useEffect(() => {
     function lockLocation() {
-      setOutside(true);
+      setOutside("outside");
       setPreview(undefined);
       setError("");
     }
@@ -303,7 +305,9 @@ export default function Workspace({
           ]);
           if (closed || locked.current) return;
           if (!profile.service_available) {
-            setOutside(true);
+            setOutside(
+              profile.location_verified === false ? "unverified" : "outside",
+            );
             return;
           }
           invalidate();
@@ -382,16 +386,17 @@ export default function Workspace({
         setCart(await api<Cart>("cart"));
         open("Genie chat");
       } else {
-        const auth = await api<{ service_available: boolean }>(
-          login ? "auth/login" : "auth/signup",
-          {
-            email: f.email,
-            password: f.password,
-            ...(login ? {} : { profile }),
-          },
-        );
+        const auth = await api<
+          Pick<Account, "service_available" | "location_verified">
+        >(login ? "auth/login" : "auth/signup", {
+          email: f.email,
+          password: f.password,
+          ...(login ? {} : { profile }),
+        });
         if (!auth.service_available) {
-          setOutside(true);
+          setOutside(
+            auth.location_verified === false ? "unverified" : "outside",
+          );
           return;
         }
         await boot();
@@ -572,11 +577,14 @@ export default function Workspace({
               <MapPinOff />
             </span>
             <h1 id="location-title">
-              Service is not available in your location
+              {outside === "unverified"
+                ? "We couldn’t verify your location"
+                : "Service is not available in your location"}
             </h1>
             <p>
-              Twiggy Genie is currently available only in Bengaluru, Mumbai,
-              Delhi, Hyderabad, Chennai, and Pune.
+              {outside === "unverified"
+                ? "Your account is signed in. Reload the page to check your location again."
+                : "Twiggy Genie is currently available only in Bengaluru, Mumbai, Delhi, Hyderabad, Chennai, and Pune."}
             </p>
             {error && <p role="alert">{error}</p>}
             <button className="primary" disabled={busy} onClick={signOut}>

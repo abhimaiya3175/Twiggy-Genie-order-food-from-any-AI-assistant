@@ -13,6 +13,7 @@ import {
   unavailable,
 } from "../packages/domain/location";
 import {
+  forwardedGeo,
   geoHeaders,
   geoProof,
   proofHeader,
@@ -34,11 +35,21 @@ it("forwards all three automatic headers with fresh proof and strips client over
   vi.stubEnv("VERCEL", "1");
   vi.stubEnv("GEO_PROXY_SECRET", secret);
   const req = new NextRequest(base + "/api/cart", {
-    headers: { ...inside, ...outside, [proofHeader]: "client-supplied" },
+    headers: {
+      ...inside,
+      ...outside,
+      [proofHeader]: "client-supplied",
+      "x-twiggy-ip-latitude": "0",
+    },
   });
   const response = proxy(req);
   const forwarded = new Headers();
-  for (const name of [...geoHeaders, proofHeader, testHeader]) {
+  for (const name of [
+    ...geoHeaders,
+    ...geoHeaders.map(forwardedGeo),
+    proofHeader,
+    testHeader,
+  ]) {
     const value = response.headers.get("x-middleware-request-" + name);
     if (value !== null) forwarded.set(name, value);
   }
@@ -46,6 +57,34 @@ it("forwards all three automatic headers with fresh proof and strips client over
   for (const name of geoHeaders) expect(forwarded.get(name)).toBe(inside[name]);
   expect(verifiedGeo(forwarded, secret)).toBe(true);
   expect(response.headers.has(proofHeader)).toBe(false);
+  // External rewrites may remove provider headers or replace them with the proxy location.
+  for (const name of geoHeaders) forwarded.delete(name);
+  forwarded.set("x-vercel-ip-city", "Singapore");
+  expect(trustProxyLocation(forwarded)).toBe("available");
+  expect(requestLocation(forwarded)?.city).toBe("Bengaluru");
+  for (const name of geoHeaders) expect(forwarded.get(name)).toBe(inside[name]);
+});
+
+it("distinguishes unverified requests from a verified out-of-area location", () => {
+  vi.stubEnv("APP_ENV", "production");
+  const secret = crypto.randomUUID();
+  vi.stubEnv("GEO_PROXY_SECRET", undefined);
+  expect(trustProxyLocation(new Headers(inside))).toBe("gateway-unconfigured");
+  vi.stubEnv("GEO_PROXY_SECRET", secret);
+  expect(trustProxyLocation(new Headers(inside))).toBe("missing-proof");
+  const missing = new Headers();
+  missing.set(proofHeader, geoProof(missing, secret));
+  expect(trustProxyLocation(missing)).toBe("missing-coordinates");
+  const distant = new Headers({
+    "x-vercel-ip-latitude": "13.3409",
+    "x-vercel-ip-longitude": "74.7421",
+  });
+  distant.set(proofHeader, geoProof(distant, secret));
+  const tampered = new Headers(distant);
+  for (const name of geoHeaders) tampered.set(forwardedGeo(name), inside[name]);
+  expect(trustProxyLocation(tampered)).toBe("invalid-proof");
+  expect(requestLocation(tampered)).toBeUndefined();
+  expect(trustProxyLocation(distant)).toBe("outside");
 });
 
 it("checks the 50 km radius at every centre and rejects invalid coordinates", () => {

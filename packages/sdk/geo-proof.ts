@@ -7,6 +7,10 @@ export const geoHeaders = [
 ] as const;
 export const proofHeader = "x-twiggy-geo-proof";
 export const testHeader = "x-twiggy-test-geo";
+// External rewrites can strip or replace provider-reserved headers. Preserve
+// the exact input to the signature in application-owned request headers.
+export const forwardedGeo = (name: (typeof geoHeaders)[number]) =>
+  name.replace("x-vercel-", "x-twiggy-");
 
 // The public gateway must distinguish a Vercel request from a direct caller.
 export function geoProof(headers: Headers, secret: string, time = Date.now()) {
