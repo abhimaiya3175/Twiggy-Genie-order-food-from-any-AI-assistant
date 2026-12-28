@@ -27,7 +27,12 @@ import {
   endpoint,
   type Role,
 } from "../packages/config";
-import { owner, verifyPacket, type Packet } from "../packages/sdk";
+import {
+  authenticate as verifyAccount,
+  owner,
+  verifyPacket,
+  type Packet,
+} from "../packages/sdk";
 import { pool, check, Failure } from "../lib/db";
 import { fail, voiceBodyLimit } from "../lib/http";
 import { cache } from "../packages/database/cache";
@@ -140,14 +145,19 @@ async function serve(role: Role, port: number, address: string) {
             signal: abort.signal,
             body,
           });
-          response = await context.run({ trace: requestId, ip: req.ip }, () => {
-            checkLocationRoute(request);
-            if (req.method === "GET" && req.url === "/api/health")
-              return ready(role).catch(() =>
-                Response.json({ ready: false }, { status: 503 }),
+          response = await context.run(
+            { trace: requestId, ip: req.ip },
+            async () => {
+              await checkLocationRoute(request, () =>
+                verifyAccount(request, req.url === "/mcp"),
               );
-            return req.url === "/mcp" ? route(request) : api(request);
-          });
+              if (req.method === "GET" && req.url === "/api/health")
+                return ready(role).catch(() =>
+                  Response.json({ ready: false }, { status: 503 }),
+                );
+              return req.url === "/mcp" ? route(request) : api(request);
+            },
+          );
         } else {
           check(
             req.url === "/rpc" && req.method === "POST" && body,

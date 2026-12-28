@@ -1,5 +1,5 @@
 import { centres, type Profile } from "../contracts";
-import { check } from "../database";
+import { check, digest } from "../database";
 import { geoHeaders, testHeader } from "../sdk/geo-proof";
 import { distance } from "./index";
 
@@ -50,12 +50,36 @@ export function requestLocation(headers: Headers) {
 
 export type City = Profile["city"];
 
+// Temporary test access is bound to the existing account's random UUID.
+// Never use the email, request body or an unverified client header for this.
+const testAccountHash =
+  "1865e15b8701d02b8e98246944e6093d0332c7c3853bbdfd00b49c647c3cfbe1";
+const testAccessUntil = Date.parse("2027-01-04T17:00:00Z");
+
+function outsideWithCoordinates(location: ReturnType<typeof requestLocation>) {
+  return (
+    location?.available === false &&
+    location.lat !== undefined &&
+    Math.abs(location.lat) <= 90 &&
+    location.lng !== undefined &&
+    Math.abs(location.lng) <= 180
+  );
+}
+
 export function effectiveCity(
   headers: Headers,
   saved: Pick<Profile, "lat" | "lng">,
   allowSaved = true,
+  authenticatedUid?: string,
 ) {
   const observed = requestLocation(headers);
+  if (
+    authenticatedUid &&
+    outsideWithCoordinates(observed) &&
+    Date.now() < testAccessUntil &&
+    digest(authenticatedUid) === testAccountHash
+  )
+    return "Bengaluru";
   if (observed) return observed.city ?? null;
   return localGeo() && allowSaved
     ? (serviceCity(saved.lat, saved.lng) ?? null)
@@ -93,10 +117,29 @@ const publicRoutes = new Set([
   "GET /api/profile",
 ]);
 
-export function checkLocationRoute(req: Request) {
+export function checkLocationRoute(
+  req: Request,
+  verifyAccount?: () => Promise<{ service_available: boolean }>,
+) {
   const route = req.method + " " + new URL(req.url).pathname;
   if (publicRoutes.has(route)) return;
   const location = requestLocation(req.headers);
+  // Outside requests still fail closed unless identity verifies the account.
+  // Public service endpoints, evaluation signup and jobs never use this grant.
+  if (
+    verifyAccount &&
+    outsideWithCoordinates(location) &&
+    Date.now() < testAccessUntil &&
+    /^(GET|POST|PATCH|DELETE) \/api\/(auth\/tokens|profile|chat|voice|restaurants|cart|orders|groups)(\/|$)|^POST \/mcp$/.test(
+      route,
+    ) &&
+    (req.headers.has("authorization") || req.headers.has("cookie"))
+  ) {
+    return verifyAccount().then(
+      (actor) => requireService(actor.service_available),
+      () => requireService(false),
+    );
+  }
   // Private agent calls carry a short-lived delegate token, verified by identity.
   if (
     !location &&

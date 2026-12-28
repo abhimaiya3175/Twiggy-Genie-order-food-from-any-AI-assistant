@@ -8,6 +8,7 @@ import {
 } from "../apps/gateway/location";
 import {
   checkLocationRoute,
+  effectiveCity,
   requestLocation,
   serviceAvailable,
   unavailable,
@@ -286,6 +287,67 @@ it("maps locations within 100 km of Udupi to Bengaluru", () => {
     expect(requestLocation(headers)?.city).toBe("Bengaluru");
   }
   expect(isLocationServiceable(north(100.001), 74.7421)).toBe(false);
+});
+
+it("requires identity verification for temporary access outside the service area", async () => {
+  const clock = vi
+    .spyOn(Date, "now")
+    .mockReturnValue(Date.parse("2026-12-29T10:00:00Z"));
+  try {
+    vi.stubEnv("APP_ENV", "production");
+    const secret = crypto.randomUUID();
+    vi.stubEnv("GEO_PROXY_SECRET", secret);
+    const headers = new Headers({
+      "x-vercel-ip-latitude": "14.3409",
+      "x-vercel-ip-longitude": "74.7421",
+      cookie: "twiggy=example",
+    });
+    headers.set(proofHeader, geoProof(headers, secret));
+    expect(trustProxyLocation(headers)).toBe("outside");
+    const cart = new Request(base + "/api/cart", { headers });
+    const saved = { lat: 12.96801, lng: 77.5871 };
+    expect(effectiveCity(headers, saved, true, crypto.randomUUID())).toBeNull();
+    const approved = vi.fn(async () => ({ service_available: true }));
+    await expect(checkLocationRoute(cart, approved)).resolves.toBeUndefined();
+    expect(approved).toHaveBeenCalledOnce();
+    await expect(
+      checkLocationRoute(cart, async () => ({ service_available: false })),
+    ).rejects.toThrow(unavailable);
+    await expect(
+      checkLocationRoute(cart, async () => {
+        throw Error("unauthorized");
+      }),
+    ).rejects.toThrow(unavailable);
+    for (const path of [
+      "/api/eval/token",
+      "/api/health",
+      "/api/cron/cleanup",
+    ]) {
+      expect(() =>
+        checkLocationRoute(
+          new Request(base + path, {
+            method: path.endsWith("token") ? "POST" : "GET",
+            headers,
+          }),
+          approved,
+        ),
+      ).toThrow(unavailable);
+    }
+    const invalid = new Headers(headers);
+    invalid.delete(proofHeader);
+    expect(trustProxyLocation(invalid)).toBe("missing-proof");
+    expect(() =>
+      checkLocationRoute(
+        new Request(base + "/api/cart", { headers: invalid }),
+        approved,
+      ),
+    ).toThrow(unavailable);
+    clock.mockReturnValue(Date.parse("2027-01-05T00:00:00Z"));
+    expect(() => checkLocationRoute(cart, approved)).toThrow(unavailable);
+    expect(approved).toHaveBeenCalledOnce();
+  } finally {
+    clock.mockRestore();
+  }
 });
 
 it("requires signed Vercel coordinates on hosted requests and ignores test overrides", () => {

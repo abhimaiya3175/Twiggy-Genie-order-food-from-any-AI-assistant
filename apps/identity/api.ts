@@ -49,7 +49,13 @@ export async function handle(
   const ok = (data: unknown, status = 200, headers = {}) =>
     Response.json({ data, request_id }, { status, headers });
   trusted(req);
-  checkLocationRoute(req);
+  let verified = signed;
+  const getActor = async () =>
+    (verified ??= await authenticate(
+      req,
+      route === "PATCH profile" && req.headers.has("authorization"),
+    ));
+  await checkLocationRoute(req, getActor);
   const location = requestLocation(req.headers);
   const location_verified = location ? location.lat !== undefined : localGeo();
   if (route === "GET cron/cleanup") {
@@ -162,7 +168,12 @@ export async function handle(
         check(created.rowCount, "EMAIL_TAKEN");
         id = created.rows[0].id;
       }
-      const effective_city = effectiveCity(req.headers, p);
+      const effective_city = effectiveCity(
+        req.headers,
+        p,
+        true,
+        path === "auth/login" ? id : undefined,
+      );
       const service_available = !!effective_city;
       const { token } = await mint(db, id, {
         kind: evaluate ? "eval" : "session",
@@ -186,12 +197,7 @@ export async function handle(
           );
     });
   }
-  const a =
-      signed ??
-      (await authenticate(
-        req,
-        route === "PATCH profile" && req.headers.has("authorization"),
-      )),
+  const a = await getActor(),
     uid = a.uid,
     session = a.kind === "session";
   if (route !== "GET profile" && route !== "POST auth/logout")

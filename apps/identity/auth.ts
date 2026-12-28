@@ -101,6 +101,11 @@ export async function authenticate(req: Request, mcp = false): Promise<Actor> {
       ? !observed || observed.city === delegate_city
         ? delegate_city
         : null
-      : effectiveCity(req.headers, { lat, lng }, permit !== "location-blocked");
+      : effectiveCity(
+          req.headers,
+          { lat, lng },
+          permit !== "location-blocked",
+          a.uid,
+        );
   return { ...actor, effective_city, service_available: !!effective_city };
 }
