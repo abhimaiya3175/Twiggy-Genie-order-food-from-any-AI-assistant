@@ -2,7 +2,7 @@ import "./guard";
 import { expect, test } from "@playwright/test";
 
 test("all five views use the detected city after a move", async ({ page }) => {
-  await page.setExtraHTTPHeaders({ "x-twiggy-test-geo": "12.96801,77.5871" });
+  await page.setExtraHTTPHeaders({ "x-twiggy-test-geo": "13.3409,74.7421" });
   await page.goto("/");
   await page.getByLabel("Email").fill(crypto.randomUUID() + "@example.org");
   await page.getByLabel("Password").fill(crypto.randomUUID());
@@ -50,7 +50,7 @@ test("all five views use the detected city after a move", async ({ page }) => {
 test("an out-of-area session can only read the service notice or log out", async ({
   page,
 }) => {
-  await page.setExtraHTTPHeaders({ "x-twiggy-test-geo": "13.3409,74.7421" });
+  await page.setExtraHTTPHeaders({ "x-twiggy-test-geo": "14.3409,74.7421" });
   const paths: string[] = [];
   page.on("request", (req) => {
     const path = new URL(req.url()).pathname;
@@ -113,7 +113,7 @@ test("an out-of-area session can only read the service notice or log out", async
   await expect(
     page.locator("nav, aside, .mobile-bar, input, textarea, select"),
   ).toHaveCount(0);
-  await page.setExtraHTTPHeaders({ "x-twiggy-test-geo": "13.3409,74.7421" });
+  await page.setExtraHTTPHeaders({ "x-twiggy-test-geo": "14.3409,74.7421" });
   await page.reload();
   await verifyLock();
   await page.locator(".location-body .primary").click();
@@ -141,7 +141,7 @@ test("moving outside the area locks an active workspace on the next API call", a
   await page.getByRole("button", { name: "Create account" }).click();
   const input = page.getByLabel("Message Genie");
   await expect(input).toBeVisible();
-  await page.setExtraHTTPHeaders({ "x-twiggy-test-geo": "13.3409,74.7421" });
+  await page.setExtraHTTPHeaders({ "x-twiggy-test-geo": "14.3409,74.7421" });
   await input.fill("show cart");
   await input.press("Enter");
   await expect(page.locator(".location-gate")).toBeVisible();

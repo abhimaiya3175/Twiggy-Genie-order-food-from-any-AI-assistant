@@ -17,6 +17,8 @@ export function serviceCity(lat: number, lng: number) {
     Math.abs(lng) > 180
   )
     return;
+  // Serve the Udupi area through Bengaluru without adding a public city.
+  if (distance(lat, lng, 13.3409, 74.7421) <= 100) return "Bengaluru";
   return (Object.keys(centres) as Profile["city"][]).find((city) => {
     const [a, b] = centres[city];
     return distance(lat, lng, a, b) <= 50;

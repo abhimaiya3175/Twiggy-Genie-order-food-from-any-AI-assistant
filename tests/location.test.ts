@@ -22,7 +22,7 @@ import {
 } from "../packages/sdk/geo-proof";
 import { base } from "./client";
 
-const outside = { "x-twiggy-test-geo": "13.3409,74.7421" };
+const outside = { "x-twiggy-test-geo": "14.3409,74.7421" };
 const inside = {
   "x-vercel-ip-latitude": "12.96801",
   "x-vercel-ip-longitude": "77.5871",
@@ -240,7 +240,7 @@ it("distinguishes unverified requests from a verified out-of-area location", () 
   missing.set(proofHeader, geoProof(missing, secret));
   expect(trustProxyLocation(missing)).toBe("missing-coordinates");
   const distant = new Headers({
-    "x-vercel-ip-latitude": "13.3409",
+    "x-vercel-ip-latitude": "14.3409",
     "x-vercel-ip-longitude": "74.7421",
   });
   distant.set(proofHeader, geoProof(distant, secret));
@@ -264,11 +264,10 @@ it("checks the 50 km radius at every centre and rejects invalid coordinates", ()
       isLocationServiceable(lat + ((50.001 / 6371) * 180) / Math.PI, lng),
     ).toBe(false);
   }
-  expect(isLocationServiceable(13.3409, 74.7421)).toBe(false);
   expect(isLocationServiceable(NaN, 77)).toBe(false);
   expect(isLocationServiceable(372.96801, 77.5871)).toBe(false);
   expect(serviceAvailable(new Headers(), { lat: 13.3409, lng: 74.7421 })).toBe(
-    false,
+    true,
   );
   expect(serviceAvailable(new Headers(), { lat: 12.96801, lng: 77.5871 })).toBe(
     true,
@@ -278,6 +277,15 @@ it("checks the 50 km radius at every centre and rejects invalid coordinates", ()
       requestLocation(new Headers({ "x-twiggy-test-geo": coordinates }))
         ?.available,
     ).toBe(false);
+});
+
+it("maps locations within 100 km of Udupi to Bengaluru", () => {
+  const north = (km: number) => 13.3409 + ((km / 6371) * 180) / Math.PI;
+  for (const km of [0, 99.999]) {
+    const headers = new Headers({ [testHeader]: north(km) + ",74.7421" });
+    expect(requestLocation(headers)?.city).toBe("Bengaluru");
+  }
+  expect(isLocationServiceable(north(100.001), 74.7421)).toBe(false);
 });
 
 it("requires signed Vercel coordinates on hosted requests and ignores test overrides", () => {
@@ -296,8 +304,16 @@ it("requires signed Vercel coordinates on hosted requests and ignores test overr
   const expired = new Headers(inside);
   expired.set(proofHeader, geoProof(expired, secret, Date.now() - 120000));
   expect(() => check(expired)).toThrow(unavailable);
+  // About 89 km north of central Udupi.
+  const nearby = new Headers({
+    "x-vercel-ip-latitude": "14.1409",
+    "x-vercel-ip-longitude": "74.7421",
+  });
+  nearby.set(proofHeader, geoProof(nearby, secret));
+  expect(() => check(nearby)).not.toThrow();
+  expect(requestLocation(nearby)?.city).toBe("Bengaluru");
   const remote = new Headers({
-    "x-vercel-ip-latitude": "13.3409",
+    "x-vercel-ip-latitude": "14.3409",
     "x-vercel-ip-longitude": "74.7421",
     "x-vercel-ip-city": "Bengaluru",
     "x-twiggy-test-geo": "12.96801,77.5871",
