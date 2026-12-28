@@ -27,22 +27,14 @@ import {
   endpoint,
   type Role,
 } from "../packages/config";
-import {
-  authenticate as verifyAccount,
-  owner,
-  verifyPacket,
-  type Packet,
-} from "../packages/sdk";
+import { owner, verifyPacket, type Packet } from "../packages/sdk";
 import { pool, check, Failure } from "../lib/db";
 import { fail, voiceBodyLimit } from "../lib/http";
 import { cache } from "../packages/database/cache";
 import { api } from "./gateway/api";
 import { route } from "./gateway/mcp";
-import { trustProxyLocation } from "./gateway/location";
-import {
-  checkLocationRoute,
-  requireService,
-} from "../packages/domain/location";
+import { checkGatewayLocation, trustProxyLocation } from "./gateway/location";
+import { requireService } from "../packages/domain/location";
 import { handle as identity } from "./identity/api";
 import { authenticate } from "./identity/auth";
 import { handle as agent } from "./agent/api";
@@ -148,9 +140,7 @@ async function serve(role: Role, port: number, address: string) {
           response = await context.run(
             { trace: requestId, ip: req.ip },
             async () => {
-              await checkLocationRoute(request, () =>
-                verifyAccount(request, req.url === "/mcp"),
-              );
+              await checkGatewayLocation(request);
               if (req.method === "GET" && req.url === "/api/health")
                 return ready(role).catch(() =>
                   Response.json({ ready: false }, { status: 503 }),

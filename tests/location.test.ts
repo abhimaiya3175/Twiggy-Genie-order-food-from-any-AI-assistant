@@ -3,6 +3,7 @@ import { NextRequest } from "next/server";
 import { proxy } from "../apps/web/proxy";
 import { centres } from "../packages/contracts";
 import {
+  checkGatewayLocation,
   isLocationServiceable,
   trustProxyLocation,
 } from "../apps/gateway/location";
@@ -287,6 +288,63 @@ it("maps locations within 100 km of Udupi to Bengaluru", () => {
     expect(requestLocation(headers)?.city).toBe("Bengaluru");
   }
   expect(isLocationServiceable(north(100.001), 74.7421)).toBe(false);
+});
+
+it("checks identity with the signed location for both cart and orders on workspace load", async () => {
+  const clock = vi
+    .spyOn(Date, "now")
+    .mockReturnValue(Date.parse("2026-12-29T10:00:00Z"));
+  const rpc = vi.spyOn(globalThis, "fetch");
+  try {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("SERVICE_SECRET", crypto.randomUUID());
+    const secret = crypto.randomUUID();
+    vi.stubEnv("GEO_PROXY_SECRET", secret);
+    const headers = new Headers({
+      "x-vercel-ip-latitude": "14.3409",
+      "x-vercel-ip-longitude": "74.7421",
+      cookie: "twiggy=example",
+    });
+    headers.set(proofHeader, geoProof(headers, secret));
+    expect(trustProxyLocation(headers)).toBe("outside");
+    const actor = {
+      uid: crypto.randomUUID(),
+      id: crypto.randomUUID(),
+      kind: "session",
+    };
+    for (const path of ["cart", "orders?limit=25"]) {
+      const request = new Request(base + "/api/" + path, { headers });
+      rpc.mockResolvedValueOnce(
+        Response.json({
+          ...actor,
+          service_available: true,
+          effective_city: "Bengaluru",
+        }),
+      );
+      await expect(checkGatewayLocation(request)).resolves.toBeUndefined();
+      expect(JSON.parse(String(rpc.mock.lastCall?.[1]?.body))).toMatchObject({
+        action: "verify",
+        audience: "identity",
+        args: false,
+        headers: {
+          cookie: "twiggy=example",
+          "x-vercel-ip-latitude": "14.3409",
+          "x-vercel-ip-longitude": "74.7421",
+        },
+      });
+      rpc.mockResolvedValueOnce(
+        Response.json({
+          ...actor,
+          service_available: false,
+          effective_city: null,
+        }),
+      );
+      await expect(checkGatewayLocation(request)).rejects.toThrow(unavailable);
+    }
+  } finally {
+    rpc.mockRestore();
+    clock.mockRestore();
+  }
 });
 
 it("requires identity verification for temporary access outside the service area", async () => {

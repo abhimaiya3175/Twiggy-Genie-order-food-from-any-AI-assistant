@@ -5,8 +5,21 @@ import {
   testHeader,
   verifiedGeo,
 } from "../../packages/sdk/geo-proof";
-import { localGeo, requestLocation } from "../../packages/domain/location";
+import { authenticate } from "../../packages/sdk";
+import {
+  checkLocationRoute,
+  localGeo,
+  requestLocation,
+} from "../../packages/domain/location";
 export { isLocationServiceable } from "../../packages/domain/location";
+
+// Run after trustProxyLocation. An out-of-area request needs the same
+// account decision from identity that GET /api/profile uses.
+export function checkGatewayLocation(request: Request) {
+  return checkLocationRoute(request, () =>
+    authenticate(request, new URL(request.url).pathname === "/mcp"),
+  );
+}
 
 export function trustProxyLocation(headers: Headers) {
   if (localGeo()) return "local";
